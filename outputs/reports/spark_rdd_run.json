@@ -1,0 +1,64 @@
+{
+  "job": "Spark RDD demo",
+  "status": "SUCCESS",
+  "started_at_utc": "2026-10-24T11:33:36+00:00",
+  "engine": "Apache Spark 3.5.6",
+  "master": "local[*]",
+  "source": "data/processed/city_day_clean.csv",
+  "records": 29531,
+  "partitions": 4,
+  "valid_pm25": 24933,
+  "top5_pm25": [
+    {
+      "city": "Patna",
+      "mean_pm25": 123.5,
+      "samples": 1537
+    },
+    {
+      "city": "Delhi",
+      "mean_pm25": 117.2,
+      "samples": 2007
+    },
+    {
+      "city": "Gurugram",
+      "mean_pm25": 117.1,
+      "samples": 1525
+    },
+    {
+      "city": "Lucknow",
+      "mean_pm25": 109.71,
+      "samples": 1907
+    },
+    {
+      "city": "Ahmedabad",
+      "mean_pm25": 67.85,
+      "samples": 1381
+    }
+  ],
+  "cities": 26,
+  "outputs": [
+    "outputs/tables/rdd_city_pm25_summary.csv"
+  ],
+  "lineage": "(4) PythonRDD[28] at collect at /workspace/src/spark/spark_rdd_demo.py:100 []\n |  MapPartitionsRDD[15] at mapPartitions at PythonRDD.scala:160 []\n |  ShuffledRDD[14] at partitionBy at NativeMethodAccessorImpl.java:0 []\n +-(4) PairwiseRDD[13] at sortBy at /workspace/src/spark/spark_rdd_demo.py:85 []\n    |  PythonRDD[12] at sortBy at /workspace/src/spark/spark_rdd_demo.py:85 []\n    |  MapPartitionsRDD[9] at mapPartitions at PythonRDD.scala:160 []\n    |  ShuffledRDD[8] at partitionBy at NativeMethodAccessorImpl.java:0 []\n    +-(4) PairwiseRDD[7] at reduceByKey at /workspace/src/spark/spark_rdd_demo.py:83 []\n       |  PythonRDD[6] at reduceByKey at /workspace/src/spark/spark_rdd_demo.py:83 []\n       |  PythonRDD[3] at RDD at PythonRDD.scala:53 []\n       |      CachedPartitions: 4; MemorySize: 401.2 KiB; DiskSize: 0.0 B\n       |  /workspace/data/processed/city_day_clean.csv MapPartitionsRDD[1] at textFile at NativeMethodAccessorImpl.java:0 []\n       |  /workspace/data/processed/city_day_clean.csv HadoopRDD[0] at textFile at NativeMethodAccessorImpl.java:0 []",
+  "operations": {
+    "transformations": [
+      "textFile",
+      "filter",
+      "mapPartitions",
+      "map",
+      "reduceByKey",
+      "mapValues",
+      "sortBy",
+      "leftOuterJoin",
+      "cache"
+    ],
+    "actions": [
+      "first",
+      "count",
+      "take",
+      "collect"
+    ]
+  },
+  "duration_seconds": 6.3,
+  "completed_at_utc": "2026-10-24T11:33:43+00:00"
+}

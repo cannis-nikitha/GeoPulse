@@ -1,0 +1,47 @@
+{
+  "job": "Spark SQL demo",
+  "status": "SUCCESS",
+  "started_at_utc": "2026-10-24T11:33:50+00:00",
+  "engine": "Apache Spark 3.5.6",
+  "master": "local[*]",
+  "schemas": {
+    "city_day": "root\n |-- City: string (nullable = true)\n |-- Date: timestamp_ntz (nullable = true)\n |-- PM2.5: double (nullable = true)\n |-- PM10: double (nullable = true)\n |-- NO: double (nullable = true)\n |-- NO2: double (nullable = true)\n |-- NOx: double (nullable = true)\n |-- NH3: double (nullable = true)\n |-- CO: double (nullable = true)\n |-- SO2: double (nullable = true)\n |-- O3: double (nullable = true)\n |-- Benzene: double (nullable = true)\n |-- Toluene: double (nullable = true)\n |-- Xylene: double (nullable = true)\n |-- AQI: double (nullable = true)\n |-- AQI_Bucket: string (nullable = true)\n |-- source_line: long (nullable = true)\n |-- source_file: string (nullable = true)\n |-- AQI_Category: string (nullable = true)\n |-- aqi_above_cpcb_scale: boolean (nullable = true)\n |-- Year: short (nullable = true)\n |-- Month: byte (nullable = true)\n",
+    "station_hour": "root\n |-- StationId: string (nullable = true)\n |-- Datetime: timestamp_ntz (nullable = true)\n |-- PM2.5: double (nullable = true)\n |-- PM10: double (nullable = true)\n |-- NO: double (nullable = true)\n |-- NO2: double (nullable = true)\n |-- NOx: double (nullable = true)\n |-- NH3: double (nullable = true)\n |-- CO: double (nullable = true)\n |-- SO2: double (nullable = true)\n |-- O3: double (nullable = true)\n |-- Benzene: double (nullable = true)\n |-- Toluene: double (nullable = true)\n |-- Xylene: double (nullable = true)\n |-- AQI: double (nullable = true)\n |-- AQI_Bucket: string (nullable = true)\n |-- source_line: long (nullable = true)\n |-- source_file: string (nullable = true)\n |-- AQI_Category: string (nullable = true)\n |-- aqi_above_cpcb_scale: boolean (nullable = true)\n |-- Date: timestamp_ntz (nullable = true)\n |-- Hour: short (nullable = true)\n |-- Month: byte (nullable = true)\n |-- StationName: string (nullable = true)\n |-- City: string (nullable = true)\n |-- State: string (nullable = true)\n |-- year: integer (nullable = true)\n"
+  },
+  "input_rows": {
+    "city_day": 29531,
+    "station_hour": 2589083
+  },
+  "queries": {
+    "city_summary": {
+      "rows": 26,
+      "sql": "SELECT City, COUNT(*) AS days, COUNT(AQI) AS aqi_days, ROUND(AVG(AQI), 1) AS avg_aqi, MIN(AQI) AS min_aqi, MAX(AQI) AS max_aqi, ROUND(AVG(`PM2.5`), 1) AS avg_pm25, ROUND(AVG(PM10), 1) AS avg_pm10, ROUND(AVG(NO2), 1) AS avg_no2, ROUND(AVG(CO), 2) AS avg_co, ROUND(AVG(CASE WHEN AQI > 200 THEN 1.0 WHEN AQI IS NOT NULL THEN 0.0 END), 3) AS share_poor_or_worse FROM city_day GROUP BY City ORDER BY avg_aqi DESC NULLS LAST"
+    },
+    "monthly_city": {
+      "rows": 1005,
+      "sql": "SELECT City, CAST(date_trunc('MONTH', Date) AS DATE) AS month, COUNT(AQI) AS aqi_days, ROUND(AVG(AQI), 1) AS avg_aqi, ROUND(AVG(`PM2.5`), 1) AS avg_pm25, ROUND(AVG(PM10), 1) AS avg_pm10 FROM city_day GROUP BY City, date_trunc('MONTH', Date) ORDER BY City, month"
+    },
+    "pollutant_stats": {
+      "rows": 7,
+      "sql": "SELECT pollutant, COUNT(value) AS n, ROUND(AVG(value), 2) AS mean, ROUND(STDDEV(value), 2) AS stddev, ROUND(percentile_approx(value, 0.5), 2) AS p50, ROUND(percentile_approx(value, 0.95), 2) AS p95, ROUND(MAX(value), 2) AS max FROM ( SELECT stack(7, 'PM2.5', `PM2.5`, 'PM10', PM10, 'NO2', NO2, 'SO2', SO2, 'CO', CO, 'O3', O3, 'AQI', AQI) AS (pollutant, value) FROM city_day ) unpivoted GROUP BY pollutant ORDER BY pollutant"
+    },
+    "yearly_categories": {
+      "rows": 36,
+      "sql": "SELECT Year, AQI_Category, COUNT(*) AS days FROM city_day WHERE AQI_Category IS NOT NULL GROUP BY Year, AQI_Category ORDER BY Year, AQI_Category"
+    },
+    "station_hour_profile": {
+      "rows": 24,
+      "sql": "SELECT Hour, COUNT(*) AS readings, ROUND(AVG(`PM2.5`), 2) AS avg_pm25, ROUND(AVG(NO2), 2) AS avg_no2, ROUND(AVG(O3), 2) AS avg_o3, COUNT(DISTINCT StationId) AS stations FROM station_hour GROUP BY Hour ORDER BY Hour"
+    }
+  },
+  "outputs": [
+    "outputs/tables/spark_sql_city_summary.csv",
+    "outputs/tables/spark_sql_monthly_city.csv",
+    "outputs/tables/spark_sql_pollutant_stats.csv",
+    "outputs/tables/spark_sql_yearly_categories.csv",
+    "outputs/tables/spark_sql_station_hour_profile.csv",
+    "outputs/tables/spark_sql_monthly_city.parquet"
+  ],
+  "duration_seconds": 15.0,
+  "completed_at_utc": "2026-10-24T11:34:05+00:00"
+}

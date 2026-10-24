@@ -1,166 +1,192 @@
 """
-GeoPulse - Kafka & Streaming Event Producer
-Replays historical hourly records as real-time JSON event streams.
-Labels all records explicitly as REPLAYED HISTORICAL DATA.
+GeoPulse Kafka replay producer.
+
+Replays HISTORICAL hourly CPCB observations (2015-2020) from the cleaned
+city_hour Parquet as schema-v1 JSON events into a Kafka topic, in event-time
+order, at a configurable interval. Every event carries
+data_mode="HISTORICAL_REPLAY"; observed_at is the original IST observation
+time and replayed_at_utc is the wall-clock publish time.
+
+If the broker is unreachable the producer exits with an error - there is no
+silent file fallback.
+
+Usage (host, Kafka on localhost:9092):
+  python -m src.streaming.kafka_producer --start 2020-06-01 --end 2020-06-08 --interval 0.2
+  python -m src.streaming.kafka_producer --city Delhi --limit 500 --inject-malformed 50
+
+A graceful stop is requested by creating outputs/runtime/producer.stop
+(the dashboard's Stop button does this).
 """
 
-import os
-import sys
-import json
-import time
-import socket
+from __future__ import annotations
+
 import argparse
+import json
+import sys
+import time
+from collections import deque
+from datetime import datetime, timezone
 from pathlib import Path
-from datetime import datetime
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.streaming.event_schema import validate_streaming_event, enrich_with_replay_metadata
+import pandas as pd
 
-INPUT_EVENTS_PATH = PROJECT_ROOT / "data" / "processed" / "streaming_sample_events.json"
-STREAM_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "streaming"
-STREAM_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-ACTIVE_STREAM_FILE = STREAM_OUTPUT_DIR / "events_stream.jsonl"
-STATUS_FILE = STREAM_OUTPUT_DIR / "producer_status.json"
+from src import config
+from src.ops.jobs import stop_flag
+from src.streaming.event_schema import build_event, stamp_for_replay, validate_event
 
-
-def check_kafka_broker(host="localhost", port=9092) -> bool:
-    """Checks if Kafka broker port is open."""
-    try:
-        with socket.create_connection((host, port), timeout=1.0):
-            return True
-    except (socket.timeout, ConnectionRefusedError, OSError):
-        return False
+STATUS = config.STREAMING_DIR / "producer_status.json"
+RECENT = config.STREAMING_DIR / "producer_recent.json"
 
 
-def run_producer(replay_rate_hz=2.0, max_events=100, city_filter=None, kafka_topic="geopulse-air-quality"):
-    print("=" * 65)
-    print(" GeoPulse: Streaming Replay Producer")
-    print(" Mode: REPLAYED HISTORICAL DATA (Explicit Simulation)")
-    print(f" Target Replay Frequency: {replay_rate_hz} Hz ({1.0/replay_rate_hz:.2f}s delay/event)")
-    print("=" * 65)
+def now_utc() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
-    if not INPUT_EVENTS_PATH.exists():
-        print(f"[ERROR] Source events not found at {INPUT_EVENTS_PATH}. Run ETL first.")
-        return
 
-    # Check Kafka broker
-    kafka_available = check_kafka_broker()
-    kafka_producer = None
-    if kafka_available:
+def load_events(city: str | None, start: str | None, end: str | None) -> list[dict]:
+    filters = [("City", "==", city)] if city else None
+    df = pd.read_parquet(config.CITY_HOUR_PARQUET, filters=filters)
+    if start:
+        df = df[df["Datetime"] >= pd.Timestamp(start)]
+    if end:
+        df = df[df["Datetime"] < pd.Timestamp(end) + pd.Timedelta(days=1)]
+    df = df.sort_values(["Datetime", "City"], kind="stable")
+    return [build_event(r, "city_hour") for r in df.to_dict("records")]
+
+
+def malformed_payload(i: int) -> bytes:
+    """Deliberately invalid test messages (clearly marked) to exercise the consumer's invalid sink."""
+    variants = [
+        b"{not valid json",
+        json.dumps({"schema_version": 1, "event_id": f"test:{i}", "data_mode": "HISTORICAL_REPLAY",
+                    "source_type": "city", "entity_id": "TEST", "observed_at": "not-a-time",
+                    "aqi": 120, "test_injection": True}).encode(),
+        json.dumps({"schema_version": 1, "event_id": f"test:{i}", "data_mode": "HISTORICAL_REPLAY",
+                    "source_type": "city", "entity_id": "TEST", "observed_at": "2020-06-01T10:00:00+05:30",
+                    "aqi": -50, "test_injection": True}).encode(),
+    ]
+    return variants[i % len(variants)]
+
+
+class Producer:
+    def __init__(self, args):
+        self.args = args
+        self.stats = {"sent": 0, "acked": 0, "failed": 0, "invalid_skipped": 0, "malformed_injected": 0}
+        self.recent: deque = deque(maxlen=40)
+        self.last_error: str | None = None
+        self.t0 = time.time()
+
+    def _ok(self, _meta):
+        self.stats["acked"] += 1
+
+    def _err(self, exc):
+        self.stats["failed"] += 1
+        self.last_error = repr(exc)
+
+    def status(self, state: str, **extra) -> None:
+        elapsed = max(time.time() - self.t0, 1e-6)
+        payload = {
+            "state": state, "heartbeat_utc": now_utc(), "started_at_utc": self.started,
+            "topic": self.args.topic, "bootstrap": self.args.bootstrap, "data_mode": "HISTORICAL_REPLAY",
+            "filter": {"city": self.args.city, "start": self.args.start, "end": self.args.end},
+            "interval_seconds": self.args.interval, "planned_events": self.planned,
+            "sent_total": self.stats["sent"], "acked_total": self.stats["acked"],
+            "failed_total": self.stats["failed"], "invalid_skipped": self.stats["invalid_skipped"],
+            "malformed_injected": self.stats["malformed_injected"],
+            "measured_rate_eps": round(self.stats["sent"] / elapsed, 2),
+            "last_observed_at": self.last_observed, "last_event_id": self.last_event_id,
+            "last_error": self.last_error,
+            "summary": f"{self.stats['sent']:,}/{self.planned:,} events sent, {self.stats['acked']:,} acked",
+            **extra,
+        }
+        STATUS.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        RECENT.write_text(json.dumps(list(self.recent), indent=1), encoding="utf-8")
+
+    def run(self) -> int:
+        from kafka import KafkaProducer
+        from kafka.errors import KafkaError
+
+        from src.streaming.kafka_admin import ensure_topic
+
+        config.ensure_dirs()
+        self.started = now_utc()
+        self.last_observed = self.last_event_id = None
+        events = load_events(self.args.city, self.args.start, self.args.end)
+        if self.args.limit:
+            events = events[: self.args.limit]
+        self.planned = len(events)
+        print(f"Loaded {self.planned:,} historical events (city={self.args.city or 'all'}, "
+              f"{self.args.start or 'begin'} -> {self.args.end or 'end'})")
+        if not events:
+            self.status("FAILED", error="no events match the filter")
+            return 2
         try:
-            from kafka import KafkaProducer
-            kafka_producer = KafkaProducer(
-                bootstrap_servers=["localhost:9092"],
-                value_serializer=lambda v: json.dumps(v).encode("utf-8")
-            )
-            print(" [CONNECTED] Connected to Apache Kafka Broker on localhost:9092")
-        except Exception as e:
-            print(f" [INFO] Kafka client library unavailable or connection failed ({e}). Using File-Sink Buffer.")
-            kafka_available = False
-    else:
-        print(" [NOT CONNECTED] Kafka broker not found on localhost:9092.")
-        print(" Streaming events will be delivered to local persistent streaming sink:")
-        print(f" -> {ACTIVE_STREAM_FILE.relative_to(PROJECT_ROOT)}")
+            producer = KafkaProducer(bootstrap_servers=self.args.bootstrap, acks="all", linger_ms=5,
+                                     retries=3, request_timeout_ms=10000, max_block_ms=10000)
+            ensure_topic(self.args.topic, self.args.bootstrap)
+            producer.partitions_for(self.args.topic)   # forces a metadata round-trip
+        except KafkaError as exc:
+            msg = f"Kafka broker not reachable at {self.args.bootstrap}: {exc!r}"
+            print(msg, file=sys.stderr)
+            self.status("FAILED", error=msg)
+            return 3
 
-    # Load events
-    events = []
-    with open(INPUT_EVENTS_PATH, "r", encoding="utf-8") as f:
-        for line in f:
-            if line.strip():
-                evt = json.loads(line)
-                if city_filter:
-                    if evt.get("City", "").lower() == city_filter.lower():
-                        events.append(evt)
-                else:
-                    events.append(evt)
-
-    print(f" Loaded {len(events):,} source events for replay.")
-    delay_between_events = 1.0 / max(0.1, replay_rate_hz)
-
-    emitted_count = 0
-    rejected_count = 0
-    start_time = time.time()
-
-    # Clear previous stream file for clean session
-    with open(ACTIVE_STREAM_FILE, "w", encoding="utf-8") as f:
-        pass
-
-    try:
-        for idx, raw_event in enumerate(events[:max_events], 1):
-            is_valid, reason = validate_streaming_event(raw_event)
-            if not is_valid:
-                rejected_count += 1
+        stop = stop_flag("producer")
+        state = "COMPLETED"
+        self.status("RUNNING")
+        last_beat = time.time()
+        for seq, event in enumerate(events, start=1):
+            if stop.exists():
+                state = "STOPPED"
+                break
+            ok, reason = validate_event(event)
+            if not ok:
+                self.stats["invalid_skipped"] += 1
                 continue
+            stamped = stamp_for_replay(event, seq)
+            fut = producer.send(self.args.topic, key=stamped["entity_id"].encode("utf-8"),
+                                value=json.dumps(stamped).encode("utf-8"))
+            fut.add_callback(self._ok).add_errback(self._err)
+            self.stats["sent"] += 1
+            self.last_observed = stamped["observed_at"]
+            self.last_event_id = stamped["event_id"]
+            self.recent.appendleft({k: stamped.get(k) for k in
+                                    ("replay_seq", "event_id", "entity_id", "observed_at", "aqi",
+                                     "aqi_category", "pm25", "replayed_at_utc")})
+            if self.args.inject_malformed and seq % self.args.inject_malformed == 0:
+                producer.send(self.args.topic, key=b"TEST", value=malformed_payload(seq))
+                self.stats["malformed_injected"] += 1
+            if time.time() - last_beat > 1.0:
+                self.status("RUNNING")
+                last_beat = time.time()
+            if self.args.interval > 0:
+                time.sleep(self.args.interval)
+        producer.flush(timeout=30)
+        producer.close()
+        self.status(state)
+        stop.unlink(missing_ok=True)
+        print(f"{state}: sent {self.stats['sent']:,}, acked {self.stats['acked']:,}, "
+              f"failed {self.stats['failed']:,}, malformed test messages {self.stats['malformed_injected']}")
+        return 0 if self.stats["failed"] == 0 else 1
 
-            event_payload = enrich_with_replay_metadata(raw_event, sequence_num=idx)
 
-            # 1. Emit to Kafka if available
-            if kafka_producer and kafka_available:
-                try:
-                    kafka_producer.send(kafka_topic, event_payload)
-                except Exception as e:
-                    pass
-
-            # 2. Append to local streaming sink file
-            with open(ACTIVE_STREAM_FILE, "a", encoding="utf-8") as f:
-                f.write(json.dumps(event_payload) + "\n")
-
-            emitted_count += 1
-
-            # Update producer status
-            status_data = {
-                "status": "STREAMING",
-                "kafka_connected": kafka_available,
-                "emitted_events": emitted_count,
-                "rejected_events": rejected_count,
-                "replay_rate_hz": replay_rate_hz,
-                "latest_event_city": event_payload.get("City"),
-                "latest_event_timestamp": event_payload.get("event_timestamp"),
-                "latest_aqi": event_payload.get("AQI"),
-                "last_heartbeat": datetime.utcnow().isoformat() + "Z"
-            }
-            with open(STATUS_FILE, "w", encoding="utf-8") as sf:
-                json.dump(status_data, sf, indent=2)
-
-            if emitted_count % 10 == 0 or emitted_count == 1:
-                print(f" [REPLAY #{emitted_count:>3}] City: {event_payload.get('City'):<12} | "
-                      f"AQI: {str(event_payload.get('AQI')):>5} | "
-                      f"Original Datetime: {event_payload.get('event_timestamp')}")
-
-            time.sleep(delay_between_events)
-
-    except KeyboardInterrupt:
-        print("\n [INTERRUPTED] Streaming halted by user.")
-
-    elapsed = round(time.time() - start_time, 2)
-    print("\n" + "=" * 65)
-    print(f" [COMPLETED] Stream replay finished in {elapsed}s.")
-    print(f" Total Emitted: {emitted_count} events | Rejected: {rejected_count}")
-    print(f" Sink destination: {ACTIVE_STREAM_FILE.relative_to(PROJECT_ROOT)}")
-    print("=" * 65)
-
-    # Final status update
-    final_status = {
-        "status": "IDLE",
-        "kafka_connected": kafka_available,
-        "emitted_events": emitted_count,
-        "rejected_events": rejected_count,
-        "replay_rate_hz": replay_rate_hz,
-        "duration_seconds": elapsed,
-        "completed_at": datetime.utcnow().isoformat() + "Z"
-    }
-    with open(STATUS_FILE, "w", encoding="utf-8") as sf:
-        json.dump(final_status, sf, indent=2)
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description="GeoPulse historical replay producer (Kafka)")
+    p.add_argument("--bootstrap", default=config.KAFKA_BOOTSTRAP_SERVERS)
+    p.add_argument("--topic", default=config.KAFKA_TOPIC)
+    p.add_argument("--city", default=None, help="replay one city only (default: all 26)")
+    p.add_argument("--start", default="2020-06-01", help="first observation date (IST), YYYY-MM-DD")
+    p.add_argument("--end", default="2020-06-07", help="last observation date (IST), YYYY-MM-DD")
+    p.add_argument("--interval", type=float, default=config.REPLAY_INTERVAL_SECONDS,
+                   help="seconds to wait between events (0 = as fast as possible)")
+    p.add_argument("--limit", type=int, default=0, help="maximum events (0 = no limit)")
+    p.add_argument("--inject-malformed", type=int, default=0, metavar="N",
+                   help="also send one clearly-marked malformed test message every N events")
+    return p.parse_args(argv)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="GeoPulse Streaming Replay Producer")
-    parser.add_argument("--rate", type=float, default=5.0, help="Replay rate in Hertz (events per second)")
-    parser.add_argument("--limit", type=int, default=50, help="Maximum events to replay")
-    parser.add_argument("--city", type=str, default=None, help="Optional filter by city name")
-    args = parser.parse_args()
-
-    run_producer(replay_rate_hz=args.rate, max_events=args.limit, city_filter=args.city)
+    sys.exit(Producer(parse_args()).run())

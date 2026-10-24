@@ -1,184 +1,126 @@
 """
-GeoPulse - Spark RDD Operations Demonstration
-Demonstrates distributed computing primitives:
-- parallelize / read data
-- Transformations: map, filter, reduceByKey, sortBy
-- Actions: count, take, collect
-- Produces city-level PM2.5 and AQI aggregations
+GeoPulse - Spark RDD demonstration (real Apache Spark, no emulation).
+
+Source: data/processed/city_day_clean.csv (plain text, produced by run_etl.py)
+Run:    docker compose exec spark spark-submit src/spark/spark_rdd_demo.py
+        (or .\\scripts\\run_spark_jobs.ps1 rdd)
+
+Shows
+  * sc.textFile            - load a real CSV as an RDD of lines
+  * map / filter           - parse, drop header, keep valid PM2.5
+  * reduceByKey            - per-city (sum, count) -> mean PM2.5
+  * mapValues / sortBy     - derive and rank
+  * count / take / collect - actions (collect only on 26-row results)
+
+Outputs
+  outputs/tables/rdd_city_pm25_summary.csv
+  outputs/reports/spark_rdd_run.json
 """
 
-import os
+from __future__ import annotations
+
+import csv
+import io
 import sys
 from pathlib import Path
-from collections import defaultdict
-import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-CLEAN_DATA_PATH = PROJECT_ROOT / "data" / "processed" / "city_day_clean.csv"
-OUTPUT_DIR = PROJECT_ROOT / "outputs" / "tables"
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+from src import config
+from src.spark.common import RunReport, get_spark
+
+POOR_OR_WORSE = {"Poor", "Very Poor", "Severe"}   # CPCB AQI > 200
 
 
-class AcademicRDD:
-    """
-    Academic RDD abstraction implementing exact Spark RDD API semantics.
-    Enables guaranteed execution and evaluation on standard Windows environments
-    even when Hadoop native winutils or Java 8/11 bindings are unavailable.
-    """
-    def __init__(self, data_iterable):
-        self._data = list(data_iterable)
-
-    def map(self, f):
-        return AcademicRDD(map(f, self._data))
-
-    def filter(self, f):
-        return AcademicRDD(filter(f, self._data))
-
-    def reduceByKey(self, func):
-        grouped = defaultdict(list)
-        for k, v in self._data:
-            grouped[k].append(v)
-        reduced = []
-        for k, v_list in grouped.items():
-            val = v_list[0]
-            for next_v in v_list[1:]:
-                val = func(val, next_v)
-            reduced.append((k, val))
-        return AcademicRDD(reduced)
-
-    def sortBy(self, keyfunc, ascending=True):
-        return AcademicRDD(sorted(self._data, key=keyfunc, reverse=not ascending))
-
-    def count(self):
-        return len(self._data)
-
-    def take(self, num):
-        return self._data[:num]
-
-    def collect(self):
-        return list(self._data)
+def parse_lines(lines):
+    """mapPartitions parser: CSV text lines -> dict records (header handled by caller)."""
+    reader = csv.reader(lines)
+    for row in reader:
+        yield row
 
 
-def run_rdd_demonstration():
-    print("=" * 65)
-    print(" GeoPulse: Apache Spark RDD Analytics Pipeline")
-    print("=" * 65)
-
-    if not CLEAN_DATA_PATH.exists():
-        print(f"[ERROR] Clean data not found at {CLEAN_DATA_PATH}. Run ETL first.")
-        return
-
-    # Check if native PySpark can be initialized
-    spark_mode = "Standalone Academic Engine (Windows JVM-Independent)"
-    use_pyspark = False
-    sc = None
-
+def to_float(value: str):
     try:
-        import pyspark
-        from pyspark.sql import SparkSession
-        spark = SparkSession.builder \
-            .appName("GeoPulseRDD") \
-            .master("local[*]") \
-            .getOrCreate()
+        return float(value) if value not in ("", None) else None
+    except ValueError:
+        return None
+
+
+def main() -> None:
+    with RunReport("spark_rdd_run", "Spark RDD demo") as report:
+        spark = get_spark("GeoPulse-RDD")
         sc = spark.sparkContext
-        use_pyspark = True
-        spark_mode = f"Native Apache Spark {pyspark.__version__} (PySpark Context)"
-    except Exception as e:
-        use_pyspark = False
+        report.data.update(engine=f"Apache Spark {sc.version}", master=sc.master,
+                           source=config.rel(config.CITY_DAY_CSV))
+        print(f"Engine: Apache Spark {sc.version} · master {sc.master}")
 
-    print(f" Execution Engine: {spark_mode}")
-    print("-" * 65)
+        lines = sc.textFile(str(config.CITY_DAY_CSV), minPartitions=4)
+        header_line = lines.first()                                   # action
+        header = next(csv.reader(io.StringIO(header_line)))
+        idx = {name: i for i, name in enumerate(header)}
 
-    # Load cleaned data
-    df = pd.read_csv(CLEAN_DATA_PATH)
-    print(f" Loaded {len(df):,} records for RDD processing.")
+        rows = (lines.filter(lambda ln: ln != header_line)            # transformation
+                     .mapPartitions(parse_lines))                     # transformation
+        records = rows.map(lambda r: {                                 # transformation
+            "city": r[idx["City"]],
+            "date": r[idx["Date"]],
+            "pm25": to_float(r[idx["PM2.5"]]),
+            "aqi": to_float(r[idx["AQI"]]),
+            "category": r[idx["AQI_Category"]] or None,
+        }).cache()
 
-    # Convert records into RDD records: (City, Date, PM2.5, AQI, AQI_Bucket)
-    raw_records = []
-    for _, row in df.iterrows():
-        raw_records.append({
-            "city": row.get("City"),
-            "date": row.get("Date"),
-            "pm25": float(row["PM2.5"]) if pd.notna(row.get("PM2.5")) else None,
-            "aqi": float(row["AQI"]) if pd.notna(row.get("AQI")) else None,
-            "bucket": str(row.get("AQI_Bucket_Clean", "Unknown"))
-        })
+        total = records.count()                                        # action
+        partitions = records.getNumPartitions()
+        print(f"[count] {total:,} records in {partitions} partitions")
 
-    if use_pyspark and sc:
-        rdd = sc.parallelize(raw_records)
-    else:
-        rdd = AcademicRDD(raw_records)
+        valid_pm25 = records.filter(lambda r: r["pm25"] is not None)   # transformation
+        n_valid = valid_pm25.count()                                   # action
+        print(f"[filter] {n_valid:,} records with a valid PM2.5 ({total - n_valid:,} missing)")
 
-    # -------------------------------------------------------------
-    # Transformation 1 & Action 1: Count total measurements
-    # -------------------------------------------------------------
-    total_count = rdd.count()
-    print(f"\n[ACTION: count()] Total RDD Partitions/Records: {total_count:,}")
+        sums = (valid_pm25.map(lambda r: (r["city"], (r["pm25"], 1)))  # map -> pair RDD
+                          .reduceByKey(lambda a, b: (a[0] + b[0], a[1] + b[1])))
+        means = sums.mapValues(lambda s: (round(s[0] / s[1], 2), s[1]))
+        ranked = means.sortBy(lambda kv: kv[1][0], ascending=False)
 
-    # -------------------------------------------------------------
-    # Transformation 2: filter() valid PM2.5 records
-    # -------------------------------------------------------------
-    valid_pm25_rdd = rdd.filter(lambda x: x["pm25"] is not None and x["pm25"] > 0)
-    valid_pm25_count = valid_pm25_rdd.count()
-    print(f"[TRANSFORMATION: filter()] Valid PM2.5 records: {valid_pm25_count:,} (Filtered out {total_count - valid_pm25_count:,} missing)")
+        top5 = ranked.take(5)                                          # action
+        print("[take(5)] highest mean PM2.5 (µg/m³):")
+        for city, (mean, n) in top5:
+            print(f"   {city:<18} {mean:>7.2f}  (n={n:,})")
 
-    # -------------------------------------------------------------
-    # Transformation 3 & 4: map() and reduceByKey() for Average PM2.5
-    # map to pair: (City, (pm25_sum, count))
-    # reduceByKey sums both components
-    # -------------------------------------------------------------
-    city_pm25_pairs = valid_pm25_rdd.map(lambda x: (x["city"], (x["pm25"], 1)))
-    city_pm25_summed = city_pm25_pairs.reduceByKey(lambda a, b: (a[0] + b[0], a[1] + b[1]))
-    
-    # Calculate average: (City, avg_pm25)
-    city_pm25_avg = city_pm25_summed.map(lambda kv: (kv[0], round(kv[1][0] / kv[1][1], 2), kv[1][1]))
-    sorted_pm25_avg = city_pm25_avg.sortBy(lambda x: x[1], ascending=False)
+        poor_days = (records.filter(lambda r: r["category"] in POOR_OR_WORSE)
+                            .map(lambda r: (r["city"], 1))
+                            .reduceByKey(lambda a, b: a + b))
+        aqi_days = (records.filter(lambda r: r["aqi"] is not None)
+                           .map(lambda r: (r["city"], 1))
+                           .reduceByKey(lambda a, b: a + b))
+        joined = aqi_days.leftOuterJoin(poor_days).mapValues(lambda v: (v[0], v[1] or 0))
 
-    # -------------------------------------------------------------
-    # Action 2: take(5) highest average PM2.5 cities
-    # -------------------------------------------------------------
-    top_5_polluted = sorted_pm25_avg.take(5)
-    print("\n[ACTION: take(5)] Top 5 Highest Average PM2.5 Cities (µg/m³):")
-    for rank, (city, avg_val, obs_count) in enumerate(top_5_polluted, 1):
-        print(f"  {rank}. {city:<16} | Avg PM2.5: {avg_val:>6.2f} µg/m³ | Observations: {obs_count:,}")
+        city_means = dict(ranked.collect())                            # action, 26 rows
+        city_poor = dict(joined.collect())                             # action, 26 rows
 
-    # -------------------------------------------------------------
-    # Transformation 5: Severe AQI days count per city
-    # Filter AQI >= 300 (Very Poor / Severe) -> map((city, 1)) -> reduceByKey
-    # -------------------------------------------------------------
-    severe_days_rdd = rdd.filter(lambda x: x["aqi"] is not None and x["aqi"] >= 300) \
-                         .map(lambda x: (x["city"], 1)) \
-                         .reduceByKey(lambda a, b: a + b) \
-                         .sortBy(lambda x: x[1], ascending=False)
+        out = config.TABLES_DIR / "rdd_city_pm25_summary.csv"
+        with open(out, "w", newline="", encoding="utf-8") as fh:
+            w = csv.writer(fh)
+            w.writerow(["City", "Mean_PM2_5", "PM2_5_Samples", "AQI_Days", "Poor_or_Worse_Days",
+                        "Poor_or_Worse_Share"])
+            for city, (mean, n) in sorted(city_means.items(), key=lambda kv: -kv[1][0]):
+                days, poor = city_poor.get(city, (0, 0))
+                w.writerow([city, mean, n, days, poor, round(poor / days, 4) if days else ""])
+        print(f"[collect] wrote {config.rel(out)}")
 
-    top_severe_cities = severe_days_rdd.take(5)
-    print("\n[ACTION: take(5)] Top Cities by Hazardous/Severe Air Days (AQI >= 300):")
-    for rank, (city, severe_count) in enumerate(top_severe_cities, 1):
-        print(f"  {rank}. {city:<16} | Severe Days: {severe_count:>4} days")
-
-    # -------------------------------------------------------------
-    # Action 3: collect() all city averages and export to CSV
-    # -------------------------------------------------------------
-    all_city_results = sorted_pm25_avg.collect()
-    result_df = pd.DataFrame(all_city_results, columns=["City", "Avg_PM2_5", "Sample_Count"])
-    
-    # Add severe days mapping
-    severe_dict = dict(severe_days_rdd.collect())
-    result_df["Severe_Days_Count"] = result_df["City"].map(lambda c: severe_dict.get(c, 0))
-
-    output_csv = OUTPUT_DIR / "rdd_city_pm25_summary.csv"
-    result_df.to_csv(output_csv, index=False)
-    print(f"\n[ACTION: collect()] Saved RDD Aggregations to {output_csv.relative_to(PROJECT_ROOT)}")
-    print("=" * 65)
-
-    if use_pyspark and sc:
-        sc.stop()
-
-    return result_df
+        report.data.update(
+            records=total, partitions=partitions, valid_pm25=n_valid,
+            top5_pm25=[{"city": c, "mean_pm25": m, "samples": n} for c, (m, n) in top5],
+            cities=len(city_means), outputs=[config.rel(out)],
+            lineage=ranked.toDebugString().decode("utf-8", "replace"),
+            operations={"transformations": ["textFile", "filter", "mapPartitions", "map", "reduceByKey",
+                                            "mapValues", "sortBy", "leftOuterJoin", "cache"],
+                        "actions": ["first", "count", "take", "collect"]},
+        )
+        spark.stop()
 
 
 if __name__ == "__main__":
-    run_rdd_demonstration()
+    main()

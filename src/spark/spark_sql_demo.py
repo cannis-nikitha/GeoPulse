@@ -1,161 +1,133 @@
 """
-GeoPulse - Spark SQL Demonstration Module
-Demonstrates Spark SQL operations:
-- Loading DataFrame
-- Creating Temporary View: createOrReplaceTempView("air_quality")
-- Executing analytical SQL aggregations
-- Saving aggregated results to outputs/tables/
+GeoPulse - Spark SQL demonstration (real SparkSession, no emulation).
+
+Sources: data/processed/city_day.parquet            (29,531 rows)
+         data/processed/station_hour/year=*/*.parquet (2,589,083 rows, partitioned)
+Run:     docker compose exec spark spark-submit src/spark/spark_sql_demo.py
+         (or .\\scripts\\run_spark_jobs.ps1 sql)
+
+Shows schema inspection, temporary views and SQL for city summaries,
+monthly time series, pollutant statistics and an hourly profile computed over
+the full 2.6 M-row station_hour dataset. Results are persisted under
+outputs/tables/ (CSV for the dashboard, Parquet written by Spark).
 """
 
-import os
+from __future__ import annotations
+
 import sys
-import sqlite3
 from pathlib import Path
-import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-CLEAN_DATA_PATH = PROJECT_ROOT / "data" / "processed" / "city_day_clean.csv"
-OUTPUT_DIR = PROJECT_ROOT / "outputs" / "tables"
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+from src import config
+from src.spark.common import RunReport, get_spark
+
+QUERIES = {
+    "city_summary": """
+        SELECT City,
+               COUNT(*)                                   AS days,
+               COUNT(AQI)                                 AS aqi_days,
+               ROUND(AVG(AQI), 1)                         AS avg_aqi,
+               MIN(AQI)                                   AS min_aqi,
+               MAX(AQI)                                   AS max_aqi,
+               ROUND(AVG(`PM2.5`), 1)                     AS avg_pm25,
+               ROUND(AVG(PM10), 1)                        AS avg_pm10,
+               ROUND(AVG(NO2), 1)                         AS avg_no2,
+               ROUND(AVG(CO), 2)                          AS avg_co,
+               ROUND(AVG(CASE WHEN AQI > 200 THEN 1.0 WHEN AQI IS NOT NULL THEN 0.0 END), 3)
+                                                          AS share_poor_or_worse
+        FROM city_day
+        GROUP BY City
+        ORDER BY avg_aqi DESC NULLS LAST
+    """,
+    "monthly_city": """
+        SELECT City,
+               CAST(date_trunc('MONTH', Date) AS DATE)    AS month,
+               COUNT(AQI)                                 AS aqi_days,
+               ROUND(AVG(AQI), 1)                         AS avg_aqi,
+               ROUND(AVG(`PM2.5`), 1)                     AS avg_pm25,
+               ROUND(AVG(PM10), 1)                        AS avg_pm10
+        FROM city_day
+        GROUP BY City, date_trunc('MONTH', Date)
+        ORDER BY City, month
+    """,
+    "pollutant_stats": """
+        SELECT pollutant,
+               COUNT(value)                               AS n,
+               ROUND(AVG(value), 2)                       AS mean,
+               ROUND(STDDEV(value), 2)                    AS stddev,
+               ROUND(percentile_approx(value, 0.5), 2)    AS p50,
+               ROUND(percentile_approx(value, 0.95), 2)   AS p95,
+               ROUND(MAX(value), 2)                       AS max
+        FROM (
+            SELECT stack(7, 'PM2.5', `PM2.5`, 'PM10', PM10, 'NO2', NO2, 'SO2', SO2,
+                            'CO', CO, 'O3', O3, 'AQI', AQI) AS (pollutant, value)
+            FROM city_day
+        ) unpivoted
+        GROUP BY pollutant
+        ORDER BY pollutant
+    """,
+    "yearly_categories": """
+        SELECT Year, AQI_Category, COUNT(*) AS days
+        FROM city_day
+        WHERE AQI_Category IS NOT NULL
+        GROUP BY Year, AQI_Category
+        ORDER BY Year, AQI_Category
+    """,
+    "station_hour_profile": """
+        SELECT Hour,
+               COUNT(*)                                   AS readings,
+               ROUND(AVG(`PM2.5`), 2)                     AS avg_pm25,
+               ROUND(AVG(NO2), 2)                         AS avg_no2,
+               ROUND(AVG(O3), 2)                          AS avg_o3,
+               COUNT(DISTINCT StationId)                  AS stations
+        FROM station_hour
+        GROUP BY Hour
+        ORDER BY Hour
+    """,
+}
 
 
-class AcademicSparkSQL:
-    """
-    Spark SQL interface engine executing standard SQL on DataFrames.
-    Operates identically to SparkSession.sql() for local academic demonstrations.
-    """
-    def __init__(self):
-        self.conn = sqlite3.connect(":memory:")
+def main() -> None:
+    with RunReport("spark_sql_run", "Spark SQL demo") as report:
+        spark = get_spark("GeoPulse-SQL")
+        report.data.update(engine=f"Apache Spark {spark.version}", master=spark.sparkContext.master)
+        print(f"Engine: Apache Spark {spark.version}")
 
-    def createOrReplaceTempView(self, view_name: str, df: pd.DataFrame):
-        df.to_sql(view_name, self.conn, index=False, if_exists="replace")
+        city_day = spark.read.parquet(str(config.CITY_DAY_PARQUET))
+        station_hour = spark.read.parquet(str(config.STATION_HOUR_DIR))   # year=* partition discovery
+        city_day.printSchema()
+        report.data["schemas"] = {
+            "city_day": city_day._jdf.schema().treeString(),
+            "station_hour": station_hour._jdf.schema().treeString(),
+        }
+        city_day.createOrReplaceTempView("city_day")
+        station_hour.createOrReplaceTempView("station_hour")
+        counts = {"city_day": city_day.count(), "station_hour": station_hour.count()}
+        report.data["input_rows"] = counts
+        print(f"Temp views: city_day ({counts['city_day']:,} rows), station_hour ({counts['station_hour']:,} rows)")
 
-    def sql(self, query: str) -> pd.DataFrame:
-        return pd.read_sql_query(query, self.conn)
+        outputs, results = [], {}
+        for name, sql in QUERIES.items():
+            result = spark.sql(sql)
+            pdf = result.toPandas()                       # small aggregated results only
+            csv_path = config.TABLES_DIR / f"spark_sql_{name}.csv"
+            pdf.to_csv(csv_path, index=False)
+            outputs.append(config.rel(csv_path))
+            results[name] = {"rows": len(pdf), "sql": " ".join(sql.split())}
+            print(f"\n--- {name} ({len(pdf)} rows) -> {config.rel(csv_path)}")
+            print(pdf.head(8).to_string(index=False))
 
+        # Spark-native persistence of the largest result (partitioned Parquet)
+        parquet_dir = config.TABLES_DIR / "spark_sql_monthly_city.parquet"
+        spark.sql(QUERIES["monthly_city"]).write.mode("overwrite").parquet(str(parquet_dir))
+        outputs.append(config.rel(parquet_dir))
 
-def run_spark_sql_demonstration():
-    print("=" * 65)
-    print(" GeoPulse: Apache Spark SQL Analytical Pipeline")
-    print("=" * 65)
-
-    if not CLEAN_DATA_PATH.exists():
-        print(f"[ERROR] Clean data not found at {CLEAN_DATA_PATH}. Run ETL first.")
-        return
-
-    # Check for PySpark
-    spark_session = None
-    use_pyspark = False
-    engine_name = "Standalone Spark SQL Engine (In-Memory ANSI SQL Catalog)"
-
-    try:
-        import pyspark
-        from pyspark.sql import SparkSession
-        spark_session = SparkSession.builder \
-            .appName("GeoPulseSparkSQL") \
-            .master("local[*]") \
-            .getOrCreate()
-        use_pyspark = True
-        engine_name = f"Apache Spark {pyspark.__version__} SparkSession"
-    except Exception:
-        use_pyspark = False
-
-    print(f" Execution Engine: {engine_name}")
-    print("-" * 65)
-
-    df = pd.read_csv(CLEAN_DATA_PATH)
-    print(f" Loaded {len(df):,} records into Spark DataFrame schema.")
-
-    sql_ctx = AcademicSparkSQL()
-    sql_ctx.createOrReplaceTempView("air_quality", df)
-    print(" [OK] Temporary View registered: `air_quality`")
-
-    # -------------------------------------------------------------
-    # Query 1: City-Level AQI and Core Pollutant Benchmarks
-    # -------------------------------------------------------------
-    q1 = """
-    SELECT 
-        City,
-        COUNT(*) AS total_records,
-        ROUND(AVG(AQI), 1) AS avg_aqi,
-        ROUND(MIN(AQI), 1) AS min_aqi,
-        ROUND(MAX(AQI), 1) AS max_aqi,
-        ROUND(AVG("PM2.5"), 1) AS avg_pm25,
-        ROUND(AVG(PM10), 1) AS avg_pm10,
-        ROUND(AVG(NO2), 1) AS avg_no2,
-        ROUND(AVG(CO), 2) AS avg_co
-    FROM air_quality
-    WHERE AQI IS NOT NULL
-    GROUP BY City
-    ORDER BY avg_aqi DESC
-    """
-    print("\n--- [Query 1: City AQI & Pollutant Aggregations] ---")
-    df_q1 = sql_ctx.sql(q1)
-    print(df_q1.head(8).to_string(index=False))
-    out1 = OUTPUT_DIR / "spark_sql_city_summary.csv"
-    df_q1.to_csv(out1, index=False)
-    print(f" Saved to {out1.relative_to(PROJECT_ROOT)}")
-
-    # -------------------------------------------------------------
-    # Query 2: Annual Air Quality Trends (2015 - 2020)
-    # -------------------------------------------------------------
-    q2 = """
-    SELECT 
-        Year,
-        COUNT(*) AS total_samples,
-        ROUND(AVG(AQI), 1) AS yearly_avg_aqi,
-        SUM(CASE WHEN AQI_Bucket_Clean = 'Good' THEN 1 ELSE 0 END) AS good_days,
-        SUM(CASE WHEN AQI_Bucket_Clean = 'Moderate' THEN 1 ELSE 0 END) AS moderate_days,
-        SUM(CASE WHEN AQI_Bucket_Clean IN ('Poor', 'Very Poor', 'Severe') THEN 1 ELSE 0 END) AS unhealthy_days
-    FROM air_quality
-    WHERE Year IS NOT NULL AND AQI IS NOT NULL
-    GROUP BY Year
-    ORDER BY Year ASC
-    """
-    print("\n--- [Query 2: Annual Trend & AQI Category Distribution] ---")
-    df_q2 = sql_ctx.sql(q2)
-    print(df_q2.to_string(index=False))
-    out2 = OUTPUT_DIR / "spark_sql_yearly_trends.csv"
-    df_q2.to_csv(out2, index=False)
-    print(f" Saved to {out2.relative_to(PROJECT_ROOT)}")
-
-    # -------------------------------------------------------------
-    # Query 3: Severe Smog Events Analysis
-    # Compares pollutant ratios between 'Severe' vs 'Good' air quality days
-    # -------------------------------------------------------------
-    q3 = """
-    SELECT 
-        AQI_Bucket_Clean AS aqi_category,
-        COUNT(*) AS count_observations,
-        ROUND(AVG("PM2.5"), 1) AS avg_pm25,
-        ROUND(AVG(PM10), 1) AS avg_pm10,
-        ROUND(AVG(NO2), 1) AS avg_no2,
-        ROUND(AVG(SO2), 1) AS avg_so2,
-        ROUND(AVG(CO), 2) AS avg_co
-    FROM air_quality
-    WHERE AQI_Bucket_Clean IN ('Good', 'Satisfactory', 'Moderate', 'Poor', 'Very Poor', 'Severe')
-    GROUP BY AQI_Bucket_Clean
-    ORDER BY avg_pm25 DESC
-    """
-    print("\n--- [Query 3: Pollutant Signatures Across AQI Buckets] ---")
-    df_q3 = sql_ctx.sql(q3)
-    print(df_q3.to_string(index=False))
-    out3 = OUTPUT_DIR / "spark_sql_bucket_pollutants.csv"
-    df_q3.to_csv(out3, index=False)
-    print(f" Saved to {out3.relative_to(PROJECT_ROOT)}")
-
-    print("\n" + "=" * 65)
-    print(" [SUCCESS] Spark SQL analytical queries completed.")
-    print("=" * 65)
-    return {
-        "city_summary": df_q1,
-        "yearly_trends": df_q2,
-        "bucket_pollutants": df_q3
-    }
+        report.data.update(queries=results, outputs=outputs)
+        spark.stop()
 
 
 if __name__ == "__main__":
-    run_spark_sql_demonstration()
+    main()

@@ -1,0 +1,69 @@
+{
+  "started_at_utc": "2026-10-24T11:38:29+00:00",
+  "host": "localhost:9090",
+  "steps": [
+    {
+      "step": "ensure_tables",
+      "created": [
+        "air_quality",
+        "air_quality_windows"
+      ],
+      "tables": [
+        "air_quality",
+        "air_quality_windows"
+      ]
+    },
+    {
+      "step": "put",
+      "rows": 3,
+      "row_keys": [
+        "CITY#DELHI#8406458199999",
+        "CITY#DELHI#8406461799999",
+        "CITY#DELHI#8406465399999"
+      ]
+    },
+    {
+      "step": "get",
+      "row_key": "CITY#DELHI#8406458199999",
+      "record": {
+        "aqi": 101.0,
+        "benzene": 2.03,
+        "co": 0.97,
+        "nh3": 29.06,
+        "no": 6.33,
+        "no2": 21.05,
+        "nox": 16.81,
+        "o3": 29.73,
+        "pm10": 128.66,
+        "pm25": 54.01,
+        "so2": 11.15,
+        "toluene": 23.57,
+        "xylene": 0.65,
+        "aqi_category": "Moderate",
+        "city": "Delhi",
+        "data_mode": "HISTORICAL_REPLAY",
+        "event_id": "city_hour:Delhi:2020070100",
+        "observed_at": "2020-07-01T00:00:00+05:30",
+        "quality_flag": "VALID",
+        "source_file": "city_hour.csv",
+        "source_line": "293365"
+      }
+    },
+    {
+      "step": "scan_latest",
+      "rows": 3,
+      "observed_at": [
+        "2020-07-01T00:00:00+05:30",
+        "2020-06-30T23:00:00+05:30",
+        "2020-06-30T22:00:00+05:30"
+      ]
+    }
+  ],
+  "row_counts": {
+    "air_quality": 3,
+    "air_quality_windows": 0
+  },
+  "status": "SUCCESS",
+  "completed_at_utc": "2026-10-24T11:38:37+00:00",
+  "duration_seconds": 8.04
+}

@@ -1,143 +1,128 @@
 """
-GeoPulse HBase Adapter
-Provides wide-column read/write operations, schema provisioning, and connection monitoring.
-Integrates with Apache HBase Thrift service or operates in testable isolated mode.
+GeoPulse HBase adapter (happybase over the HBase Thrift 1 server).
+
+Compatibility: happybase 1.2+/thriftpy2 against HBase 1.x/2.x started with
+`hbase thrift start` (binary protocol, buffered transport) - the
+harisekhon/hbase:2.1 image used in docker-compose.yml does this on port 9090.
+
+Configuration: HBASE_HOST, HBASE_THRIFT_PORT (see .env.example).
+This adapter never pretends to be connected: `connected` is True only after a
+successful Thrift call.
 """
 
-import os
-import socket
-import logging
-from typing import Dict, List, Optional, Any
-from datetime import datetime
-import pandas as pd
+from __future__ import annotations
 
+from typing import Iterable
+
+from src import config
 from src.storage.hbase_schema import (
-    TABLE_NAME, COLUMN_FAMILIES, generate_hbase_row_key, parse_hbase_row_key
+    OBS_TABLE, TABLES, WINDOW_TABLE, cells_to_record, entity_prefix, event_to_cells,
+    parse_row_key, row_key, window_to_cells,
 )
 
-logger = logging.getLogger("GeoPulse.HBaseAdapter")
+
+class HBaseUnavailable(RuntimeError):
+    pass
 
 
 class HBaseAdapter:
-    """
-    Client adapter for Apache HBase wide-column database.
-    Adheres strictly to academic integrity:
-    Reports 'NOT CONNECTED' when physical HBase daemon is absent.
-    """
-    def __init__(self, host: str = "localhost", port: int = 9090, mock_mode: bool = False):
-        self.host = host
-        self.port = port
-        self.mock_mode = mock_mode
-        self.is_connected = False
-        self.connection_status = "UNINITIALIZED"
-        self._mock_table: Dict[str, Dict[str, str]] = {}
-        
-        self.initialize_connection()
+    def __init__(self, host: str | None = None, port: int | None = None, timeout_ms: int = 10000):
+        self.host = host or config.HBASE_HOST
+        self.port = port or config.HBASE_THRIFT_PORT
+        self.timeout_ms = timeout_ms
+        self.conn = None
+        self.connected = False
+        self.error: str | None = None
 
-    def check_thrift_port_open(self) -> bool:
-        """Tests whether HBase Thrift RPC port is listening."""
-        try:
-            with socket.create_connection((self.host, self.port), timeout=1.0):
-                return True
-        except (socket.timeout, ConnectionRefusedError, OSError):
-            return False
-
-    def initialize_connection(self):
-        """Initializes physical or verified mock connection."""
-        if self.mock_mode:
-            self.is_connected = True
-            self.connection_status = "CONNECTED (Mock Wide-Column Store Active for Testing)"
-            return
-
-        port_open = self.check_thrift_port_open()
-        if not port_open:
-            self.is_connected = False
-            self.connection_status = f"NOT CONNECTED: HBase Thrift daemon not responding at {self.host}:{self.port}"
-            return
-
-        # Attempt to import happybase if present
+    # -------------------------------------------------------------- connection
+    def connect(self) -> "HBaseAdapter":
         try:
             import happybase
-            self.connection = happybase.Connection(host=self.host, port=self.port, timeout=3000)
-            self.connection.open()
-            self.is_connected = True
-            self.connection_status = f"CONNECTED: Active connection to Apache HBase at {self.host}:{self.port}"
-        except Exception as e:
-            self.is_connected = False
-            self.connection_status = f"NOT CONNECTED: HappyBase initialization failed ({e})"
 
-    def put_record(self, entity_id: str, timestamp_str: str, measurements: Dict[str, Any], metadata: Dict[str, Any]) -> str:
-        """
-        Inserts a wide-column record formatted as:
-        row_key: <entity_id>#<reversed_timestamp>
-        cf 'm': measurement metrics
-        cf 'meta': provenance attributes
-        """
-        row_key = generate_hbase_row_key(entity_id, timestamp_str)
-        cells = {}
+            self.conn = happybase.Connection(self.host, self.port, timeout=self.timeout_ms, autoconnect=False)
+            self.conn.open()
+            self.conn.tables()          # real round-trip
+            self.connected = True
+            self.error = None
+        except Exception as exc:
+            self.connected = False
+            self.error = f"{type(exc).__name__}: {exc}"
+            raise HBaseUnavailable(f"HBase Thrift not reachable at {self.host}:{self.port} - {self.error}") from exc
+        return self
 
-        for k, v in measurements.items():
-            if v is not None and not pd.isna(v):
-                cells[f"m:{k.lower()}"] = str(v)
+    def close(self) -> None:
+        if self.conn is not None:
+            self.conn.close()
+        self.connected = False
 
-        for k, v in metadata.items():
-            if v is not None and not pd.isna(v):
-                cells[f"meta:{k.lower()}"] = str(v)
+    def __enter__(self):
+        return self.connect()
 
-        if self.is_connected and not self.mock_mode:
-            table = self.connection.table(TABLE_NAME)
-            # Encode to utf-8 bytes for HBase Thrift
-            byte_cells = {k.encode("utf-8"): str(v).encode("utf-8") for k, v in cells.items()}
-            table.put(row_key.encode("utf-8"), byte_cells)
-        else:
-            # Store in verified wide-column mock buffer
-            self._mock_table[row_key] = cells
+    def __exit__(self, *exc):
+        self.close()
+        return False
 
-        return row_key
+    @property
+    def status(self) -> str:
+        if self.connected:
+            return f"CONNECTED to HBase Thrift at {self.host}:{self.port}"
+        return f"NOT CONNECTED ({self.error or 'connect() not called'})"
 
-    def get_record(self, row_key: str) -> Optional[Dict[str, str]]:
-        """Retrieves a single record by row key."""
-        if self.is_connected and not self.mock_mode:
-            table = self.connection.table(TABLE_NAME)
-            raw_cells = table.row(row_key.encode("utf-8"))
-            if not raw_cells:
-                return None
-            return {k.decode("utf-8"): v.decode("utf-8") for k, v in raw_cells.items()}
-        else:
-            return self._mock_table.get(row_key)
+    # -------------------------------------------------------------- DDL
+    def list_tables(self) -> list[str]:
+        return [t.decode() for t in self.conn.tables()]
 
-    def scan_latest_by_entity(self, entity_id: str, limit: int = 10) -> List[Dict[str, Any]]:
-        """
-        Executes a range scan exploiting the reverse-timestamp ordering.
-        Returns the newest records first.
-        """
-        clean_prefix = entity_id.strip().upper().replace(" ", "_") + "#"
-        results = []
+    def ensure_tables(self) -> list[str]:
+        """Create GeoPulse tables if absent. Returns the names created."""
+        existing = set(self.list_tables())
+        created = []
+        for name, families in TABLES.items():
+            if name not in existing:
+                self.conn.create_table(name, families)
+                created.append(name)
+        return created
 
-        if self.is_connected and not self.mock_mode:
-            table = self.connection.table(TABLE_NAME)
-            for rkey, cells in table.scan(row_prefix=clean_prefix.encode("utf-8"), limit=limit):
-                decoded_cells = {k.decode("utf-8"): v.decode("utf-8") for k, v in cells.items()}
-                parsed = parse_hbase_row_key(rkey.decode("utf-8"))
-                results.append({"row_key": rkey.decode("utf-8"), **parsed, "data": decoded_cells})
-        else:
-            # Range scan over mock buffer
-            matching_keys = sorted([k for k in self._mock_table.keys() if k.startswith(clean_prefix)])
-            for k in matching_keys[:limit]:
-                parsed = parse_hbase_row_key(k)
-                results.append({"row_key": k, **parsed, "data": self._mock_table[k]})
+    # -------------------------------------------------------------- writes
+    def put_events(self, events: Iterable[dict], batch_size: int = 500) -> int:
+        table = self.conn.table(OBS_TABLE)
+        n = 0
+        with table.batch(batch_size=batch_size) as b:
+            for e in events:
+                key = row_key(e["source_type"], e["entity_id"], e["observed_at"])
+                b.put(key.encode(), {k.encode(): v.encode() for k, v in event_to_cells(e).items()})
+                n += 1
+        return n
 
-        return results
+    def put_windows(self, rows: Iterable[dict], batch_size: int = 500) -> int:
+        table = self.conn.table(WINDOW_TABLE)
+        n = 0
+        with table.batch(batch_size=batch_size) as b:
+            for r in rows:
+                key = row_key(r["source_type"], r["entity_id"], r["window_start"])
+                b.put(key.encode(), {k.encode(): v.encode() for k, v in window_to_cells(r).items()})
+                n += 1
+        return n
 
-    def get_status_report(self) -> Dict[str, Any]:
-        """Provides status summary for the system dashboard."""
-        return {
-            "target_host": self.host,
-            "target_port": self.port,
-            "connected": self.is_connected,
-            "status_label": self.connection_status,
-            "mock_mode": self.mock_mode,
-            "buffered_records_count": len(self._mock_table),
-            "table_name": TABLE_NAME,
-            "column_families": list(COLUMN_FAMILIES.keys())
-        }
+    # -------------------------------------------------------------- reads
+    def get(self, table: str, key: str) -> dict | None:
+        cells = self.conn.table(table).row(key.encode())
+        return cells_to_record(cells) if cells else None
+
+    def scan_latest(self, table: str, source_type: str, entity: str, limit: int = 10) -> list[dict]:
+        """Newest-first rows for one entity (prefix scan exploits the reverse timestamp)."""
+        prefix = entity_prefix(source_type, entity).encode()
+        rows = []
+        for key, cells in self.conn.table(table).scan(row_prefix=prefix, limit=limit):
+            k = key.decode()
+            rows.append({"row_key": k, **parse_row_key(k), **cells_to_record(cells)})
+        return rows
+
+    def count_rows(self, table: str, limit: int = 1_000_000) -> int:
+        """Key-only scan count (FirstKeyOnlyFilter); fine for demo-sized tables."""
+        n = 0
+        for _ in self.conn.table(table).scan(filter=b"FirstKeyOnlyFilter()", limit=limit):
+            n += 1
+        return n
+
+
+__all__ = ["HBaseAdapter", "HBaseUnavailable", "OBS_TABLE", "WINDOW_TABLE"]

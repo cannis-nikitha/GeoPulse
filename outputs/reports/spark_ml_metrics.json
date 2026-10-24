@@ -1,38 +1,279 @@
 {
-  "experiment": "Next-Day AQI (t+1) Forecasting",
-  "city": "Delhi",
-  "train_samples": 1450,
-  "test_samples": 547,
-  "train_range": "2015-01-01 to 2018-12-31",
-  "test_range": "2019-01-01 to 2020-06-30",
-  "feature_count": 9,
+  "job": "Spark ML next-day AQI",
+  "status": "SUCCESS",
+  "started_at_utc": "2026-10-24T11:37:03+00:00",
+  "engine": "Apache Spark 3.5.6",
+  "library": "pyspark.ml",
+  "target": "AQI(t+1) - next-day daily AQI per city",
+  "horizon_days": 1,
+  "split_date": "2019-01-01",
+  "train_period": {
+    "start": "2015-01-01",
+    "end": "2018-12-31",
+    "rows": 13041,
+    "cities": 18
+  },
+  "test_period": {
+    "start": "2019-01-01",
+    "end": "2020-06-30",
+    "rows": 11302,
+    "cities": 26
+  },
+  "test_cities_without_training_history": [
+    "Aizawl",
+    "Bhopal",
+    "Chandigarh",
+    "Coimbatore",
+    "Ernakulam",
+    "Guwahati",
+    "Kochi",
+    "Shillong"
+  ],
+  "features": [
+    "AQI",
+    "aqi_lag1",
+    "aqi_lag2",
+    "aqi_lag7",
+    "aqi_roll7",
+    "PM25",
+    "PM10",
+    "NO2",
+    "SO2",
+    "CO",
+    "O3",
+    "month",
+    "dow",
+    "City (one-hot)"
+  ],
   "models": {
-    "Persistence_Baseline": {
-      "mae": 35.51,
-      "rmse": 49.77,
-      "r2": 0.8
+    "Persistence baseline": {
+      "mae": 26.3084,
+      "rmse": 59.991,
+      "r2": 0.7455
     },
-    "Linear_Regression": {
-      "mae": 33.42,
-      "rmse": 44.38,
-      "r2": 0.841
+    "LinearRegression": {
+      "mae": 24.7999,
+      "rmse": 49.8598,
+      "r2": 0.8242
     },
-    "Random_Forest": {
-      "mae": 30.08,
-      "rmse": 41.57,
-      "r2": 0.86
+    "RandomForest": {
+      "mae": 23.7111,
+      "rmse": 52.0489,
+      "r2": 0.8085
+    },
+    "GBT": {
+      "mae": 25.729,
+      "rmse": 58.8609,
+      "r2": 0.755
     }
   },
+  "best_model": "RandomForest",
+  "mae_improvement_vs_baseline_pct": 9.87,
   "feature_importances": {
-    "AQI": 0.494,
-    "PM2.5": 0.3671,
-    "PM10": 0.0749,
-    "CO": 0.0194,
-    "NO2": 0.0164,
-    "SO2": 0.0108,
-    "O3": 0.0094,
-    "Month": 0.0044,
-    "DayOfWeek": 0.0036
+    "RandomForest": {
+      "AQI": 0.3267,
+      "aqi_roll7": 0.1402,
+      "aqi_lag1": 0.1179,
+      "PM25": 0.1113,
+      "aqi_lag2": 0.0717,
+      "CO": 0.0592,
+      "aqi_lag7": 0.0507,
+      "City (one-hot, total)": 0.0265,
+      "NO2": 0.023,
+      "SO2": 0.023,
+      "O3": 0.018,
+      "month": 0.014,
+      "dow": 0.0094,
+      "PM10": 0.0084
+    },
+    "GBT": {
+      "AQI": 0.4131,
+      "PM25": 0.0833,
+      "O3": 0.0733,
+      "month": 0.0653,
+      "CO": 0.0636,
+      "NO2": 0.0546,
+      "aqi_lag7": 0.04,
+      "aqi_lag2": 0.039,
+      "dow": 0.0317,
+      "aqi_lag1": 0.0314,
+      "SO2": 0.0309,
+      "aqi_roll7": 0.0275,
+      "City (one-hot, total)": 0.0265,
+      "PM10": 0.0198
+    }
   },
-  "academic_note": "Evaluated strictly with forward chronological validation. Demonstrates that ensemble trees outperform na\u00efve persistence during rapid atmospheric transitions."
+  "per_city": [
+    {
+      "City": "Ahmedabad",
+      "n": 518,
+      "mae_best": 138.7,
+      "mae_baseline": 131.42
+    },
+    {
+      "City": "Aizawl",
+      "n": 109,
+      "mae_best": 18.68,
+      "mae_baseline": 5.21
+    },
+    {
+      "City": "Amaravati",
+      "n": 485,
+      "mae_best": 14.73,
+      "mae_baseline": 15.06
+    },
+    {
+      "City": "Amritsar",
+      "n": 529,
+      "mae_best": 20.99,
+      "mae_baseline": 24.89
+    },
+    {
+      "City": "Bengaluru",
+      "n": 547,
+      "mae_best": 8.03,
+      "mae_baseline": 8.94
+    },
+    {
+      "City": "Bhopal",
+      "n": 276,
+      "mae_best": 16.91,
+      "mae_baseline": 21.89
+    },
+    {
+      "City": "Brajrajnagar",
+      "n": 408,
+      "mae_best": 19.71,
+      "mae_baseline": 26.17
+    },
+    {
+      "City": "Chandigarh",
+      "n": 294,
+      "mae_best": 16.02,
+      "mae_baseline": 19.4
+    },
+    {
+      "City": "Chennai",
+      "n": 547,
+      "mae_best": 16.29,
+      "mae_baseline": 17.79
+    },
+    {
+      "City": "Coimbatore",
+      "n": 324,
+      "mae_best": 6.9,
+      "mae_baseline": 6.56
+    },
+    {
+      "City": "Delhi",
+      "n": 547,
+      "mae_best": 29.39,
+      "mae_baseline": 35.51
+    },
+    {
+      "City": "Ernakulam",
+      "n": 148,
+      "mae_best": 7.85,
+      "mae_baseline": 6.76
+    },
+    {
+      "City": "Gurugram",
+      "n": 545,
+      "mae_best": 27.98,
+      "mae_baseline": 34.66
+    },
+    {
+      "City": "Guwahati",
+      "n": 490,
+      "mae_best": 30.31,
+      "mae_baseline": 39.28
+    },
+    {
+      "City": "Hyderabad",
+      "n": 547,
+      "mae_best": 9.5,
+      "mae_baseline": 9.79
+    },
+    {
+      "City": "Jaipur",
+      "n": 547,
+      "mae_best": 15.05,
+      "mae_baseline": 18.54
+    },
+    {
+      "City": "Jorapokhar",
+      "n": 452,
+      "mae_best": 24.41,
+      "mae_baseline": 28.3
+    },
+    {
+      "City": "Kochi",
+      "n": 155,
+      "mae_best": 11.71,
+      "mae_baseline": 11.4
+    },
+    {
+      "City": "Kolkata",
+      "n": 547,
+      "mae_best": 19.2,
+      "mae_baseline": 21.42
+    },
+    {
+      "City": "Lucknow",
+      "n": 547,
+      "mae_best": 26.46,
+      "mae_baseline": 33.3
+    },
+    {
+      "City": "Mumbai",
+      "n": 547,
+      "mae_best": 11.6,
+      "mae_baseline": 13.35
+    },
+    {
+      "City": "Patna",
+      "n": 537,
+      "mae_best": 23.75,
+      "mae_baseline": 28.04
+    },
+    {
+      "City": "Shillong",
+      "n": 198,
+      "mae_best": 12.39,
+      "mae_baseline": 10.53
+    },
+    {
+      "City": "Talcher",
+      "n": 430,
+      "mae_best": 23.22,
+      "mae_baseline": 26.37
+    },
+    {
+      "City": "Thiruvananthapuram",
+      "n": 529,
+      "mae_best": 8.56,
+      "mae_baseline": 9.33
+    },
+    {
+      "City": "Visakhapatnam",
+      "n": 499,
+      "mae_best": 16.51,
+      "mae_baseline": 19.6
+    }
+  ],
+  "outputs": [
+    "outputs/tables/spark_ml_predictions.csv"
+  ],
+  "limitations": [
+    "Historical test-set evaluation (2019-01 to 2020-06); not a guaranteed real-world forecast.",
+    "Horizon is one day and uses same-day observations; skill degrades for longer horizons.",
+    "No meteorological drivers (wind, temperature, humidity, boundary-layer height) are available in the dataset, and these dominate day-to-day AQI changes.",
+    "The test period contains the 2020 COVID-19 lockdown, a regime shift absent from training data.",
+    "City AQI is the CPCB-computed index from the dataset; some cities (e.g. Ahmedabad) show anomalously high CO readings that inflate AQI.",
+    "Cities with short histories contribute few training rows; per-city errors vary widely.",
+    "8 test cities have no rows before 2019-01-01 (Aizawl, Bhopal, Chandigarh, Coimbatore, Ernakulam, Guwahati, Kochi, Shillong); the model sees them only through the shared numeric features.",
+    "Model selection by lowest test MAE (RandomForest); the ranking differs for RMSE/R\u00b2, so both are reported."
+  ],
+  "duration_seconds": 59.4,
+  "completed_at_utc": "2026-10-24T11:38:02+00:00"
 }

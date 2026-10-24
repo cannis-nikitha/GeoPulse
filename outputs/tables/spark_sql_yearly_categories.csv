@@ -1,0 +1,37 @@
+Year,AQI_Category,days
+2015,Good,27
+2015,Moderate,756
+2015,Poor,326
+2015,Satisfactory,278
+2015,Severe,145
+2015,Very Poor,295
+2016,Good,80
+2016,Moderate,1040
+2016,Poor,388
+2016,Satisfactory,494
+2016,Severe,216
+2016,Very Poor,355
+2017,Good,110
+2017,Moderate,956
+2017,Poor,378
+2017,Satisfactory,1101
+2017,Severe,185
+2017,Very Poor,504
+2018,Good,183
+2018,Moderate,2102
+2018,Poor,648
+2018,Satisfactory,1825
+2018,Severe,409
+2018,Very Poor,557
+2019,Good,412
+2019,Moderate,2490
+2019,Poor,754
+2019,Satisfactory,2578
+2019,Severe,345
+2019,Very Poor,492
+2020,Good,529
+2020,Moderate,1485
+2020,Poor,287
+2020,Satisfactory,1948
+2020,Severe,38
+2020,Very Poor,134
