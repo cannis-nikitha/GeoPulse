@@ -196,7 +196,7 @@ Prerequisites:
 - The Kaggle CSVs in `data\raw\`.
 
 ```powershell
-cd C:\Users\naren\Projects\Nikitha_Akka
+cd C:\Users\naren\Projects\Nikitha_Akka\GeoPulse
 .\scripts\setup.ps1              # pip install, docker compose up --build, ETL, Spark jobs, HBase check
 .\scripts\start_dashboard.ps1    # http://localhost:8501
 ```
