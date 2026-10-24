@@ -44,7 +44,7 @@ producer = health.read_json(health.PRODUCER_STATUS) or {}
 replayed = producer.get("last_observed_at")
 note(f"<b>Historical data.</b> Latest recorded source observation: <b>{latest_hourly} IST</b> (city_hour.csv). "
      f"App run time: <b>{datetime.now():%Y-%m-%d %H:%M}</b> (local clock). "
-     f"Latest replayed event: <b>{replayed + ' IST (observation time)' if replayed else 'none - no Kafka replay has run'}</b>. "
+     f"Latest replayed event: <b>{replayed[:16].replace('T', ' ') + ' IST (its observation time)' if replayed else 'none - no Kafka replay has run'}</b>. "
      "Replaying records through Kafka demonstrates streaming; it does not make them live measurements.")
 
 if period.empty:

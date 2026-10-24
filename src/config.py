@@ -79,7 +79,7 @@ SPARK_COMPOSE_SERVICE = _env("SPARK_COMPOSE_SERVICE", "spark")
 
 # ---------------------------------------------------------------- spatial
 BASEMAP_STYLE = _env(
-    "BASEMAP_STYLE", "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"
+    "BASEMAP_STYLE", "https://basemaps.cartocdn.com/gl/dark-matter-nolabels-gl-style/style.json"
 )
 
 

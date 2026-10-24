@@ -15,9 +15,12 @@ if ($state -ne "running") {
 }
 foreach ($j in $selected) {
     Write-Host "`n=== Spark job: $j ($($jobs[$j])) ===" -ForegroundColor Cyan
+    # Spark logs to stderr; in Windows PowerShell 5.1 stderr lines must not be treated as fatal.
+    $ErrorActionPreference = "Continue"
     docker compose exec -T spark spark-submit --master "local[*]" --driver-memory 3g `
         --conf spark.ui.showConsoleProgress=false $jobs[$j] 2>&1 |
-        Where-Object { $_ -notmatch " INFO | WARN " }
+        ForEach-Object { "$_" } | Where-Object { $_ -notmatch " INFO | WARN |^\s*$" }
+    $ErrorActionPreference = "Stop"
     if ($LASTEXITCODE -ne 0) { Write-Host "Job $j FAILED (exit $LASTEXITCODE)" -ForegroundColor Red; exit $LASTEXITCODE }
 }
 Write-Host "`nAll requested Spark jobs succeeded. Reports: outputs/reports/spark_*.json" -ForegroundColor Green

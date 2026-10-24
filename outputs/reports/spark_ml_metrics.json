@@ -1,7 +1,7 @@
 {
   "job": "Spark ML next-day AQI",
   "status": "SUCCESS",
-  "started_at_utc": "2026-10-24T11:37:03+00:00",
+  "started_at_utc": "2026-10-24T12:12:25+00:00",
   "engine": "Apache Spark 3.5.6",
   "library": "pyspark.ml",
   "target": "AQI(t+1) - next-day daily AQI per city",
@@ -274,6 +274,6 @@
     "8 test cities have no rows before 2019-01-01 (Aizawl, Bhopal, Chandigarh, Coimbatore, Ernakulam, Guwahati, Kochi, Shillong); the model sees them only through the shared numeric features.",
     "Model selection by lowest test MAE (RandomForest); the ranking differs for RMSE/R\u00b2, so both are reported."
   ],
-  "duration_seconds": 59.4,
-  "completed_at_utc": "2026-10-24T11:38:02+00:00"
+  "duration_seconds": 64.2,
+  "completed_at_utc": "2026-10-24T12:13:29+00:00"
 }

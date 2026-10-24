@@ -5,6 +5,7 @@ import pydeck as pdk
 import streamlit as st
 
 import data
+from src import config
 from src.etl.schema import AQI_CATEGORIES, AQI_CATEGORY_RANGES, POLLUTANTS
 from src.spatial.haversine import nearest
 from ui import charts, theme
@@ -120,7 +121,7 @@ tooltip = {
     "style": {"backgroundColor": "#0E1626", "color": "#E6EDF7", "border": "1px solid #263349",
               "borderRadius": "6px", "padding": "8px 10px"},
 }
-deck = pdk.Deck(layers=layers, tooltip=tooltip, map_provider="carto", map_style=pdk.map_styles.CARTO_DARK_NO_LABELS,
+deck = pdk.Deck(layers=layers, tooltip=tooltip, map_provider="carto", map_style=config.BASEMAP_STYLE,
                 initial_view_state=pdk.ViewState(latitude=22.6, longitude=80.8, zoom=3.85, pitch=0))
 
 m, side = st.columns([2.4, 1])

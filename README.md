@@ -1,248 +1,276 @@
 # GeoPulse: Real-Time Spatial Big Data Analytics and Air Quality Intelligence
 
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Tests Passing](https://img.shields.io/badge/pytest-17%20passed-brightgreen.svg)](tests/)
-[![Architecture](https://img.shields.io/badge/Stack-Spark%20%7C%20Kafka%20%7C%20HBase%20%7C%20Streamlit-orange.svg)](#big-data-architecture)
+GeoPulse processes the CPCB India air-quality dataset (Kaggle, 2015–2020) through a working Big Data pipeline:
+Python ETL → Apache Spark (RDD, SQL, ML) → Apache Kafka → Spark Structured Streaming → Apache HBase. The results are presented in an
+eight-page environmental intelligence dashboard.
 
-**GeoPulse** is an end-to-end, academic Big Data engineering project built on the Central Pollution Control Board (CPCB) India air quality dataset (Kaggle). It demonstrates batch processing, real-time event streaming, wide-column NoSQL database design, geodetic distance calculations, and forward-chronological predictive machine learning.
-
----
-
-## 1. Problem Statement & Academic Objectives
-Air pollution in urban India is characterized by severe seasonal extremes, non-linear chemical interactions between primary precursors ($NO_2, SO_2, CO$) and secondary particulates ($PM_{2.5}, PM_{10}$), and high-frequency sensor outages.
-
-This project delivers:
-1. **Modular Ingestion & ETL**: Domain-aware validation according to CPCB standards and deduplication on composite keys.
-2. **Distributed Batch Computing**: Spark RDD operations (`map`, `filter`, `reduceByKey`, `count`, `collect`) and Spark SQL temporary views with analytical aggregations.
-3. **Event Streaming Architecture**: Replaying historical hourly observations as validated JSON event streams through Apache Kafka partitions with 1-hour tumbling window consumers.
-4. **Wide-Column Storage Architecture**: Schema design and adapter for Apache HBase with `<Entity>#<Reverse_Timestamp>` compound row keys.
-5. **Spatial Intelligence**: Geodetic Haversine distance computations and nearest-station querying.
-6. **Predictive Analytics (Spark ML)**: Chronological time-series lag regression predicting next-day AQI ($AQI_{t+1}$), avoiding future data leakage.
-7. **Interactive Presentation Layer**: Dark-themed Streamlit intelligence dashboard with Plotly.
+> **Historical data.** Every reading comes from 2015–2020. Replaying those records through Kafka demonstrates a
+> streaming architecture; it does not make them live measurements. The UI labels observation time, replay
+> time and app run time separately.
 
 ---
 
-## 2. Dataset Attribution & Inventory
-The dataset is the **Air Quality Data in India (2015–2020)** published on Kaggle from the Central Pollution Control Board (CPCB).
+## 1. Problem and objectives
 
-| File Name | File Size | Total Rows | Columns | Ingestion Role |
-| :--- | :--- | :--- | :--- | :--- |
-| `data/raw/city_day.csv` | 2.45 MB | 29,531 | 16 | Core baseline for batch analytics & Spark SQL |
-| `data/raw/city_hour.csv` | 62.61 MB | 707,875 | 16 | High-density temporal corpus for streaming replay |
-| `data/raw/stations.csv` | 14.13 KB | 230 | 5 | Metadata catalog of monitoring stations across 127 cities |
-| `data/raw/station_day.csv` | 8.23 MB | 108,035 | 16 | Station-level daily pollutant observations |
-| `data/raw/station_hour.csv` | 209.50 MB | 2,589,083 | 16 | Large granular station records (sampled safely) |
+Air-quality observations arrive from many locations and periods, with missing values, sensor faults and large
+hourly volumes. GeoPulse aims to:
 
-> [!IMPORTANT]
-> **Spatial Dataset Limitation**: The Kaggle `stations.csv` file provides `StationId`, `StationName`, `City`, and `State`, but **lacks explicit latitude/longitude GPS coordinates**. GeoPulse does not invent artificial station coordinates; it transparently integrates verified coordinates for all 26 monitored Indian urban centers to perform genuine Haversine spatial analysis.
+1. clean and validate the raw records without inventing values;
+2. analyse geographic and temporal pollution patterns;
+3. demonstrate batch (Spark RDD/SQL), streaming (Kafka + Structured Streaming) and wide-column storage (HBase);
+4. evaluate a next-day AQI model honestly against a baseline;
+5. present everything in a professional dashboard whose status indicators reflect real checks.
 
----
+Target users: environmental analysts, smart-city teams, researchers and students.
 
-## 3. Big Data Architecture
+## 2. Dataset
 
-```mermaid
-flowchart TD
-    subgraph Layer1 ["1. INGESTION & DATA ENGINEERING"]
-        RAW["Raw CPCB CSVs<br/>(city_day, city_hour, stations)"] --> ETL["Modular ETL Engine<br/>(src/etl/cleaner.py & pipeline.py)"]
-        ETL --> PARQUET["Processed Parquet & Clean CSV<br/>(data/processed/)"]
-        ETL --> STREAM_SRC["Streaming JSON Events<br/>(data/processed/streaming_sample_events.json)"]
-    end
+Source: Kaggle, *Air Quality Data in India (2015–2020)* by Vijay Rohan (vopani), compiled from the Central Pollution Control Board
+(CPCB). Place the CSVs in `data/raw/` (see [data/raw/README.md](data/raw/README.md)); they are not committed.
 
-    subgraph Layer2 ["2. BATCH & STREAMING ANALYTICS"]
-        PARQUET --> RDD["Apache Spark RDD Engine<br/>(map / filter / reduceByKey)"]
-        PARQUET --> SQL["Apache Spark SQL<br/>(Temp View: 'air_quality')"]
-        PARQUET --> ML["Spark ML Time-Series Regressor<br/>(Delhi Chronological Train/Test Split)"]
-        
-        STREAM_SRC --> PROD["Streaming Replay Producer<br/>(src/streaming/kafka_producer.py)"]
-        PROD -->|JSON Events| KAFKA["Apache Kafka Broker<br/>(Topic: 'geopulse-air-quality')"]
-        KAFKA --> CONSUMER["Spark Structured Streaming Consumer<br/>(src/streaming/spark_streaming_consumer.py)"]
-        CONSUMER --> WINDOWS["1-Hour Tumbling Windows<br/>& Pollution Alerts"]
-    end
+| File | Size | Rows | Natural key | Duplicate keys | Coverage |
+|---|---:|---:|---|---:|---|
+| city_day.csv | 2.45 MB | 29,531 | City, Date | 0 | 2015-01-01 → 2020-07-01 |
+| city_hour.csv | 62.6 MB | 707,875 | City, Datetime | 0 | 2015-01-01 01:00 → 2020-07-01 00:00 |
+| station_day.csv | 8.2 MB | 108,035 | StationId, Date | 0 | 2015-01-01 → 2020-07-01 |
+| station_hour.csv | 209.5 MB | 2,589,083 | StationId, Datetime | 0 | 2015-01-01 01:00 → 2020-07-01 00:00 |
+| stations.csv | 14 KB | 230 | StationId | 0 | — |
 
-    subgraph Layer3 ["3. STORAGE & PRESENTATION"]
-        WINDOWS --> HBASE["Apache HBase Wide-Column Store<br/>Row Key: Entity#ReverseTS"]
-        RDD --> DASH["Streamlit Intelligence Dashboard<br/>(app/streamlit_app.py)"]
-        SQL --> DASH
-        ML --> DASH
-        HBASE --> DASH
-    end
+Observation columns: PM2.5, PM10, NO, NO2, NOx, NH3, CO (mg/m³), SO2, O3, Benzene, Toluene, Xylene (µg/m³),
+AQI, AQI_Bucket. `stations.csv` has StationId, StationName, City, State and Status. **None of the files contain
+latitude or longitude.** The 26 cities and 110 observed stations all join correctly. The full profile is in
+`outputs/reports/dataset_inspection_report.md`.
 
-    style Layer1 fill:#0F172A,stroke:#38BDF8,stroke-width:2px,color:#fff
-    style Layer2 fill:#0F172A,stroke:#10B981,stroke-width:2px,color:#fff
-    style Layer3 fill:#0F172A,stroke:#8B5CF6,stroke-width:2px,color:#fff
+## 3. Architecture
+
+```
+Historical CSVs ─► Python ETL & validation ─► Spark RDD + Spark SQL ─► Kafka producer/topic
+                         │                                                      │
+                         │ (Parquet)                                            ▼
+                         ├──────► Spark ML training & evaluation      Spark Structured Streaming
+                         │                       │                              │  (valid / invalid split)
+                         ▼                       ▼                              ▼
+                 GeoPulse dashboard ◄──── HBase wide-column store ◄── 1-hour windowed aggregation
 ```
 
----
+| Layer | Technology | Where it runs |
+|---|---|---|
+| ETL | Python 3.11, pandas, pyarrow | Windows host |
+| Batch, ML, streaming | Apache Spark 3.5.6 (Java 17) + spark-sql-kafka | `geopulse-spark` container |
+| Messaging | Apache Kafka 3.9.1 (KRaft) | `geopulse-kafka` container |
+| Storage | Apache HBase 2.1 + Thrift, `happybase` | `geopulse-hbase` container |
+| Dashboard | Streamlit 1.66, Plotly, PyDeck (CARTO basemap) | Windows host |
 
-## 4. Directory Structure
+Spark runs in Docker because the host only has JDK 25, which PySpark does not support, and native Spark on Windows also
+needs winutils. `docker-compose.yml` defines all three services. Kafka advertises `localhost:9092` to Windows and
+`kafka:29092` to containers.
 
-```text
-BigData_package/
-├── app/
-│   └── streamlit_app.py         # Main multi-page intelligence dashboard
-├── src/
-│   ├── etl/
-│   │   ├── cleaner.py           # Domain validation rules, bounds checks, deduplication
-│   │   ├── inspect_dataset.py   # Safe dataset profiling without OOM
-│   │   └── pipeline.py          # Core batch pipeline orchestrator
-│   ├── spark/
-│   │   ├── spark_rdd_demo.py    # RDD transformations: map, filter, reduceByKey
-│   │   ├── spark_sql_demo.py    # Spark SQL temporary views and aggregations
-│   │   └── spark_ml_demo.py     # Chronological train/test split AQI forecasting
-│   ├── streaming/
-│   │   ├── event_schema.py      # Schema validation and rejection handling
-│   │   ├── kafka_producer.py    # Replays historical hourly records as JSON events
-│   │   └── spark_streaming_consumer.py # Tumbling window aggregations
-│   ├── storage/
-│   │   ├── hbase_schema.py      # Wide-column schema & reverse-timestamp key generator
-│   │   └── hbase_adapter.py     # Connection probe, put/get/scan operations
-│   └── spatial/
-│       └── haversine.py         # Great-circle distance & nearest station query
-├── data/
-│   ├── raw/                     # Original CPCB CSV files
-│   └── processed/               # Clean Parquet, CSV, and streaming JSON files
-├── outputs/
-│   ├── reports/                 # JSON and Markdown profiling & ML reports
-│   ├── tables/                  # Spark RDD/SQL aggregations & predictions
-│   └── streaming/               # Streaming active sink & checkpoint directory
-├── tests/
-│   ├── test_etl.py              # Tests for cleaning and deduplication
-│   ├── test_spatial.py          # Tests for Haversine distance calculations
-│   ├── test_storage.py          # Tests for HBase row-key ordering and adapter
-│   └── test_streaming.py        # Tests for streaming schema & consumer windowing
-├── docs/
-│   └── presentation_guide.md    # 2-minute demonstration script for evaluation
-├── docker-compose.yml           # Optional Docker configuration for Kafka & HBase
-├── requirements.txt             # Python dependencies
-├── run_etl.py                   # Root execution script for ETL
-└── README.md                    # Project documentation
-```
+## 4. ETL pipeline (`python run_etl.py`)
 
----
+`src/etl/` contains `schema.py` (data dictionary), `cleaner.py`, `inspect_dataset.py` and `pipeline.py`.
 
-## 5. Quick Start (Windows Setup & Execution)
+- **Inspection:** every file is profiled in full with chunked reads: exact rows, dtypes, missing values per column,
+  duplicate natural keys (hashed), coverage and join compatibility.
+- **Timestamps:** parsed with explicit formats and stored as Indian Standard Time (never relabelled as UTC). Rows
+  with unparseable timestamps or empty IDs are dropped and counted.
+- **Validation:** non-numeric values and readings outside physical plausibility limits are set to null and counted.
+  **Nothing is zero-filled or imputed** in the cleaned data. AQI above the 500 CPCB ceiling is kept and flagged.
+- **Duplicates:** removed on the natural key, keeping the last occurrence. Large files use a two-pass global dedupe
+  (8 bytes of hash per row).
+- **Categories:** the source `AQI_Bucket` is kept. `AQI_Category` is derived with continuous CPCB thresholds, and
+  disagreements are counted (0 found).
+- **Provenance:** each row keeps `source_file` and its exact `source_line`.
+- **Outputs:** `data/processed/*.parquet` (station_hour is partitioned by year), a CSV copy for the RDD demo, a
+  sample of replay events, the quality report, run history and log files.
+- **Exit codes:** 0 = success, 1 = partial (missing or empty input), 2 = failure.
 
-### Prerequisites
-- Python 3.10+ (tested on Python 3.14 on Windows)
-- Git / PowerShell
+Last run: 3,434,754 clean rows in about 23 s. Core completeness (non-null validated cells across PM2.5, PM10, NO2, SO2, CO,
+O3 and AQI) is 83.6% for city_day and 73.3% for station_hour. 1,267 implausible CO readings were nulled.
 
-### Installation
+**Spatial reference:** `python -m src.spatial.build_city_reference` matches each city to the GeoNames gazetteer
+(CC BY 4.0) by name and state. 25 of 26 cities are mapped. **Jorapokhar is deliberately left unmapped:** GeoNames'
+only Jorapokhar is about 150 km from the CPCB station.
+
+## 5. Spark (all jobs are real Spark: `.\scripts\run_spark_jobs.ps1 [rdd|sql|ml]`)
+
+| Job | What it demonstrates | Verified result |
+|---|---|---|
+| `spark_rdd_demo.py` | `textFile`, `filter`, `mapPartitions`, `map`, `reduceByKey`, `mapValues`, `sortBy`, `leftOuterJoin`; actions `first`, `count`, `take`, `collect` | 29,531 records, 4 partitions; highest mean PM2.5: Patna 123.5 µg/m³, Delhi 117.2, Gurugram 117.1 |
+| `spark_sql_demo.py` | Parquet DataFrames, `printSchema`, temp views, SQL city summaries, monthly series, pollutant statistics (`stack` and `percentile_approx`), an hourly profile over 2,589,083 station_hour rows | Results in `outputs/tables/spark_sql_*.csv` and the Spark-written Parquet `spark_sql_monthly_city.parquet` |
+| `spark_ml_demo.py` | `pyspark.ml` next-day AQI | See below |
+
+**ML experiment.**
+- **Target:** city AQI on day t+1 (horizon of 1 day).
+- **Features:** AQI(t), calendar-exact lags t-1, t-2 and t-7, a 7-day trailing mean, the pollutants at t, month, day of week and the city (one-hot).
+- **Split:** chronological, training before 2019-01-01 (13,041 rows, 18 cities) and testing from 2019-01-01 to 2020-06-30 (11,302 rows, 26 cities).
+- **Imputation:** median imputer fitted on the training data only.
+
+| Model (test period) | MAE | RMSE | R² |
+|---|---:|---:|---:|
+| Persistence baseline (AQI(t+1) = AQI(t)) | 26.31 | 59.99 | 0.746 |
+| LinearRegression | 24.80 | **49.86** | **0.824** |
+| RandomForest (selected, lowest MAE) | **23.71** | 52.05 | 0.808 |
+| GBT | 25.73 | 58.86 | 0.755 |
+
+RandomForest reduces MAE by 9.9% against persistence. LinearRegression has the best RMSE and R², and both are reported.
+
+Limitations:
+- There are no weather drivers in the data.
+- The test period includes the 2020 COVID-19 lockdown.
+- 8 test cities have no training history.
+- Ahmedabad's CO readings are anomalous and inflate its AQI.
+
+This is a historical evaluation, not a guaranteed forecast.
+
+## 6. Streaming
+
+**Producer** (`src/streaming/kafka_producer.py`, runs on the host)
+- Replays cleaned `city_hour` rows in event-time order as schema-v1 JSON (`src/streaming/event_schema.py`).
+- Each event carries `data_mode=HISTORICAL_REPLAY`, `observed_at` (IST, with offset), entity identifiers, all pollutants, source file and line, and the replay sequence and time.
+- Messages are keyed by city. Delivery uses `acks=all` with callbacks, and the topic and interval are configurable.
+- Optional, clearly marked malformed test messages exercise the invalid-event path.
+- If Kafka is down the producer stops with an error. There is no silent file fallback.
+
+**Consumer** (`src/streaming/spark_streaming_consumer.py`, runs in the Spark container)
+- Reads the Kafka source with an explicit schema through `from_json`.
+- Validates each event. Invalid events go to `outputs/streaming/invalid/` with a reason.
+- Valid events go to the Parquet sink and the HBase `air_quality` table.
+- **1-hour tumbling windows** are aligned to IST hours, with a 2-hour watermark and `dropDuplicatesWithinWatermark(event_id)`. They are written to Parquet and to `air_quality_windows`.
+- Both queries are checkpointed, and a heartbeat with throughput is written every 2 s.
+- Stopping is graceful: the consumer watches for a stop-flag file.
+
+Verified run (1–3 June 2020, all cities):
+
+| Measure | Result |
+|---|---|
+| Events published and acknowledged | 1,839 (the other 33 rows had no measurements and were skipped) |
+| Valid events processed | 1,839 |
+| Malformed test messages rejected | 37, under 3 reasons |
+| Windows emitted (each aligned to :00 IST) | 1,764 |
+| HBase rows written | 1,839 event rows and 1,764 window rows |
+| Late rows dropped | 0 |
+
+Two real bugs were found and fixed while building this:
+- Spark aligns windows to UTC, so IST windows initially ran from :30 to :30.
+- The Thrift server drops idle HBase connections; the writer now reconnects.
+
+## 7. HBase schema (`src/storage/`)
+
+- **Tables:** `air_quality` (events) and `air_quality_windows` (aggregates).
+- **Row key:** `SOURCE#ENTITY#REVERSE_TS`, for example `CITY#DELHI#8406458199999`.
+  - `SOURCE` is `CITY` or `STATION`, which keeps city aggregates and stations separate.
+  - `REVERSE_TS` is `9999999999999 − epoch_ms`. It is timezone-aware and zero-padded, so a prefix scan returns the newest rows first.
+- **Column families:** `m` holds measurements or window metrics, stored sparsely (missing values are omitted). `meta` holds city, station, observed_at, category, source file and line, data mode and quality flag.
+- **Verification:** `python -m src.storage.hbase_verify` creates the tables, writes real observations, reads them back by key, checks newest-first prefix scans and records the result in `outputs/reports/hbase_verification.json`. Status: SUCCESS.
+- **Manual check:** `docker compose exec hbase hbase shell`, then `scan 'air_quality', {ROWPREFIXFILTER => 'CITY#DELHI#', LIMIT => 3}`.
+
+## 8. Spatial methodology
+
+- **City markers:** placed at cited GeoNames *city reference points*, coloured by mean AQI category (CPCB legend). The UI states that these are not station locations.
+- **Stations:** not plotted, because the dataset has no station coordinates. A genuine `data/raw/station_coordinates.csv` (StationId, Latitude, Longitude, Source) can be added. It is validated (WGS-84, inside India, no duplicates) and joined on StationId only.
+- **Nearest lookup:** Haversine distance with R = 6,371.0088 km.
+- **Basemap:** CARTO dark tiles (no API key, needs internet). The rest of the analysis works offline.
+
+## 9. Dashboard (http://localhost:8501)
+
+| Page | Contents |
+|---|---|
+| Executive overview | Latest recorded AQI, valid records, cities, stations reporting, coverage, core completeness (formula in a tooltip); AQI trend with CPCB bands; category distribution; city ranking; pollutant comparison; recent observations; pipeline status |
+| Air quality explorer | Source (city daily, city hourly or station daily), city or station, dates, pollutants, aggregation (hourly, daily or monthly), AQI category filter; time series, comparisons, extremes with source lines, missing-value counts, CSV download |
+| Spatial intelligence | PyDeck map, legend, tooltips, click-to-select panel with station catalogue, Haversine nearest lookup, comparison table, coordinate-integrity notice |
+| Streaming operations | Real start/stop of the consumer and producer, live KPIs (topic messages, acks, valid and invalid events, latest event, throughput), windows chart, rejected messages, errors |
+| Predictive analytics | Metrics against the baseline, actual vs predicted, residuals, per-city MAE, feature importance, interpretation, limitations, re-run in Spark |
+| Data engineering & quality | Raw inventory, schema, missing-value heatmap, ETL record flow, validation failures, run history, log, outputs, downloads, "Run ETL now" |
+| Big Data architecture | SVG topology with live component states; requirement matrix |
+| System status | 10 real health checks with evidence and fix guidance; environment details; job logs |
+
+Status vocabulary: **Verified** means a real run succeeded and was recorded. **Running** means the service is live now.
+**Configured** means it is implemented but has not been run. **Unavailable**, **Missing** and **Failed** are self-explanatory.
+A component is never shown as healthy just because its Python package is installed.
+
+## 10. Windows setup (PowerShell)
+
+Prerequisites:
+- Python 3.11.
+- Docker Desktop with the WSL2 backend, running. Allocate at least 6 GB of memory.
+- The Kaggle CSVs in `data\raw\`.
+
 ```powershell
-# 1. Clone or navigate to the workspace
-cd c:\Users\HP\Documents\BigData_package
-
-# 2. Install required packages
-pip install -r requirements.txt
+cd C:\Users\naren\Projects\Nikitha_Akka
+.\scripts\setup.ps1              # pip install, docker compose up --build, ETL, Spark jobs, HBase check
+.\scripts\start_dashboard.ps1    # http://localhost:8501
 ```
 
-### Running the End-to-End Pipeline
-Execute each step using standard PowerShell:
+Individual commands:
 
 ```powershell
-# 1. Profile raw CSV files safely
-python src/etl/inspect_dataset.py
-
-# 2. Run the complete ETL pipeline
-python run_etl.py
-
-# 3. Execute unit and integration tests
-python -m pytest tests/
-
-# 4. Run Apache Spark RDD batch demonstration
-python src/spark/spark_rdd_demo.py
-
-# 5. Run Apache Spark SQL analytical queries
-python src/spark/spark_sql_demo.py
-
-# 6. Run Apache Spark ML predictive regression experiment
-python src/spark/spark_ml_demo.py
-
-# 7. Start the Streaming Replay Producer (emits 30 events)
-python src/streaming/kafka_producer.py --rate 10 --limit 30 --city Delhi
-
-# 8. Run the Spark Structured Streaming Consumer
-python src/streaming/spark_streaming_consumer.py
-
-# 9. Launch the Streamlit Intelligence Dashboard
+python -m pip install -r requirements.txt
+docker compose up -d --build                 # kafka, hbase, spark (wait about 60 s for HBase)
+python run_etl.py                            # ETL + inspection report
+.\scripts\run_spark_jobs.ps1                 # rdd, sql and ml (or: .\scripts\run_spark_jobs.ps1 ml)
+python -m src.storage.hbase_verify           # HBase put/get/scan verification
+.\scripts\start_streaming.ps1 -Reset         # consumer, then a 1-7 June 2020 replay
+.\scripts\stop_streaming.ps1
 python -m streamlit run app/streamlit_app.py
-# (Or simply double-click run_dashboard.bat on Windows)
 ```
 
----
+If PowerShell blocks scripts, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
 
-## 6. Academic Technology Verification
+## 11. Testing
 
-### A. Spark RDD Operations (`src/spark/spark_rdd_demo.py`)
-- **Dataset**: `data/processed/city_day_clean.csv` (29,531 records)
-- **Transformations**:
-  - `filter()`: Purged records missing primary pollutant values.
-  - `map()`: Mapped records into key-value pairs `(City, (PM2.5, 1))`.
-  - `reduceByKey()`: Aggregated pollutant sums and observation frequencies across cities.
-  - `sortBy()`: Ranked cities by severe pollution incidence.
-- **Actions**:
-  - `count()`: 29,531 total partitions/records; 24,933 valid PM2.5 entries.
-  - `take(5)`: Top polluted cities by average PM2.5 (Patna: 123.5 µg/m³, Delhi: 117.2 µg/m³, Gurugram: 117.1 µg/m³).
-  - `collect()`: Exported to `outputs/tables/rdd_city_pm25_summary.csv`.
+```powershell
+python -m pytest                                                    # host: 70 passed, 1 skipped (Spark module)
+docker compose exec spark python3 -m pytest tests/test_spark_logic.py -p no:cacheprovider   # 4 passed
+```
 
-### B. Spark SQL Analytics (`src/spark/spark_sql_demo.py`)
-- Registered clean dataset as temporary view: `createOrReplaceTempView("air_quality")`.
-- Executed ANSI SQL analytical queries:
-  1. Multi-metric city benchmarks (Min, Max, Mean for AQI, PM2.5, PM10, NO2, CO).
-  2. Annual trend analysis (2015 to 2020) revealing yearly shifts in good vs hazardous air days.
-  3. Severe smog signature analysis comparing chemical ratios between 'Severe' and 'Good' categories.
-- Exported outputs to `outputs/tables/spark_sql_city_summary.csv` and `outputs/tables/spark_sql_yearly_trends.csv`.
+The tests cover:
+- inspection (missing, empty and OK files), schema errors, duplicates, numeric and range validation, and AQI boundaries;
+- IST parsing, station status honesty and completeness;
+- coordinate validation and loaders, and Haversine;
+- event build and validation, and the HBase row key (ordering, timezone, collisions) and cell conversion;
+- adapter connection honesty;
+- in Spark: validation reasons, IST window alignment, window aggregation, and ML features with no leakage.
 
-### C. Spark ML Regression (`src/spark/spark_ml_demo.py`)
-- **Task**: Predicting next-day air quality index ($AQI_{t+1}$) using multi-pollutant feature vectors ($AQI, PM_{2.5}, PM_{10}, NO_2, CO, SO_2, O_3, \text{Month}, \text{DayOfWeek}$).
-- **Chronological Separation**:
-  - **Training Window**: 2015-01-01 to 2018-12-31 (1,450 days)
-  - **Testing Window**: 2019-01-01 to 2020-06-30 (547 unseen days)
-- **Benchmark Results on Unseen Future Horizon**:
+## 12. Verified vs not verified (on the development machine, 2026-10-24)
 
-| Model | MAE | RMSE | R² Score | Academic Significance |
-| :--- | :---: | :---: | :---: | :--- |
-| **Persistence Baseline** ($AQI_{t+1} = AQI_t$) | 35.51 | 49.77 | 0.800 | Naïve benchmark |
-| **Spark ML Ridge Regression** (L2) | 33.42 | 44.38 | 0.841 | Linear regularized baseline |
-| **Spark ML Random Forest Regressor** | **30.08** | **41.57** | **0.860** | **Best performance (15.3% MAE reduction)** |
+| Component | Status |
+|---|---|
+| ETL, inspection, quality reports | Verified |
+| Spark RDD, SQL, ML (Spark 3.5.6) | Verified |
+| Kafka producer → topic | Verified (1,839 events acknowledged) |
+| Spark Structured Streaming (windows, invalid sink, checkpoints) | Verified |
+| HBase writes from streaming, plus put/get/scan | Verified |
+| Dashboard, all 8 pages | Launched and checked in a browser, no exceptions |
+| `scripts/setup.ps1` on a fresh machine | **Not run end to end.** Its steps were run individually |
+| Station-level map | **Not available**: there are no coordinates in the dataset |
 
-- **Top Predictive Features**: AQI (49.4%), PM2.5 (36.7%), PM10 (7.5%), CO (1.9%), NO2 (1.6%).
-- Actual predictions and metrics saved to `outputs/tables/spark_ml_predictions.csv` and `outputs/reports/spark_ml_metrics.json`.
+## 13. Known limitations
 
-### D. Kafka & Structured Streaming (`src/streaming/`)
-- **Producer**: Emits historical hourly observations as structured JSON events tagged explicitly with `"data_mode": "REPLAYED_HISTORICAL_DATA"`.
-- **Consumer**: Validates schema and computes 1-hour tumbling window aggregations with severe air quality alert counters.
-- **Resilience**: Automatically detects if Kafka port 9092 is active; if absent, pipes events into persistent streaming buffers (`outputs/streaming/events_stream.jsonl`) without crashing.
+- The data is historical (2015–2020); there is no live feed.
+- Station locations are unknown. The map shows city reference points, and Jorapokhar is unmapped.
+- Ahmedabad's CO values (mean 20.8 mg/m³ against about 2 elsewhere) look like sensor or unit issues. They inflate its AQI, which is kept as published.
+- The ML model has no meteorological inputs. The test period includes the COVID-19 lockdown, and 8 cities have no training history.
+- Docker Desktop is required for Spark, Kafka and HBase. The ETL and the data pages work without it.
+- Kafka and HBase are single-node development deployments with no replication or security.
 
-### E. HBase Wide-Column Architecture (`src/storage/`)
-- **Table Name**: `air_quality`
-- **Row Key Design**: `<City>#<9999999999999 - Epoch_MS>`
-  - Uses reversed timestamps so that HBase's natural ascending lexicographical order stores the newest records first.
-- **Column Families**:
-  - `m`: ambient pollutant measurements (`aqi`, `pm25`, `pm10`, `no2`, `co`, `so2`, `o3`).
-  - `meta`: audit metadata (`city`, `event_time`, `quality_flag`, `source`).
-- **Adapter**: Implements verified put, get, and range scan operations with status checking against port 9090.
+## 14. Two-minute demonstration
 
----
+See [docs/presentation_guide.md](docs/presentation_guide.md).
 
-## 7. Verification Status Matrix
+## 15. Requirements → implementation
 
-| Component | Verification State | Verification Method |
-| :--- | :---: | :--- |
-| **ETL Pipeline** | **VERIFIED OPERATIONAL** | Processed 29,531 daily records; tests passing |
-| **Spark RDD Demo** | **VERIFIED OPERATIONAL** | Generated `rdd_city_pm25_summary.csv` |
-| **Spark SQL Demo** | **VERIFIED OPERATIONAL** | Generated `spark_sql_city_summary.csv` |
-| **Spark ML Experiment** | **VERIFIED OPERATIONAL** | Delhi chronological split evaluated ($R^2 = 0.860$) |
-| **Haversine Spatial Model** | **VERIFIED OPERATIONAL** | Geodesic distances verified on 26 Indian metros |
-| **Streamlit Dashboard** | **VERIFIED OPERATIONAL** | 8 interactive pages launched via `streamlit run` |
-| **PyTest Suite** | **VERIFIED OPERATIONAL** | 17 unit and integration tests passing (100%) |
-| **Apache Kafka (Port 9092)** | *Configured / Resilient* | Verified with live port probe + active file-sink buffer |
-| **Apache HBase (Port 9090)** | *Configured / Resilient* | Adapter verified with port probe + wide-column mock buffer |
+| Requirement | Files | Command | Output |
+|---|---|---|---|
+| Dataset inspection | `src/etl/inspect_dataset.py` | `python run_etl.py` | `outputs/reports/dataset_inspection_report.md` |
+| ETL and data quality | `src/etl/*` | `python run_etl.py` | `data/processed/`, `etl_quality_summary.md`, `outputs/logs/` |
+| Spark RDD | `src/spark/spark_rdd_demo.py` | `.\scripts\run_spark_jobs.ps1 rdd` | `outputs/tables/rdd_city_pm25_summary.csv` |
+| Spark SQL | `src/spark/spark_sql_demo.py` | `.\scripts\run_spark_jobs.ps1 sql` | `outputs/tables/spark_sql_*` |
+| Spark ML | `src/spark/spark_ml_demo.py` | `.\scripts\run_spark_jobs.ps1 ml` | `spark_ml_metrics.json`, `spark_ml_predictions.csv` |
+| Kafka producer | `src/streaming/kafka_producer.py` | `.\scripts\start_streaming.ps1` | topic `geopulse-air-quality` |
+| Structured Streaming | `src/streaming/spark_streaming_consumer.py` | `.\scripts\start_streaming.ps1` | `outputs/streaming/` |
+| HBase | `src/storage/*` | `python -m src.storage.hbase_verify` | `hbase_verification.json` |
+| Spatial | `src/spatial/*` | `python -m src.spatial.build_city_reference` | `data/reference/city_reference_points.csv` |
+| Dashboard | `app/` | `.\scripts\start_dashboard.ps1` | http://localhost:8501 |
+| Tests | `tests/` | `python -m pytest` | `outputs/reports/pytest_summary.json` |
 
----
-
-## 8. Two-Minute Live Evaluation Script
-For a step-by-step presentation guide, see [docs/presentation_guide.md](docs/presentation_guide.md).
-1. Open PowerShell and run `python -m pytest tests/` to show 17 passing tests.
-2. Run `python run_etl.py` to demonstrate data ingestion and validation.
-3. Launch `python -m streamlit run app/streamlit_app.py` to walk the evaluator through the 8 dashboard pages.
+The live version of this matrix, with statuses computed from the artifacts, is on the **Big Data architecture** page.

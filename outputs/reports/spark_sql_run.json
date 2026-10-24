@@ -1,7 +1,7 @@
 {
   "job": "Spark SQL demo",
   "status": "SUCCESS",
-  "started_at_utc": "2026-10-24T11:33:50+00:00",
+  "started_at_utc": "2026-10-24T12:12:07+00:00",
   "engine": "Apache Spark 3.5.6",
   "master": "local[*]",
   "schemas": {
@@ -42,6 +42,6 @@
     "outputs/tables/spark_sql_station_hour_profile.csv",
     "outputs/tables/spark_sql_monthly_city.parquet"
   ],
-  "duration_seconds": 15.0,
-  "completed_at_utc": "2026-10-24T11:34:05+00:00"
+  "duration_seconds": 15.9,
+  "completed_at_utc": "2026-10-24T12:12:23+00:00"
 }
