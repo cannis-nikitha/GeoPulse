@@ -481,7 +481,8 @@ footer = ('<div style="width:100%;font-family:Segoe UI,sans-serif;font-size:7.5p
 with sync_playwright() as p:
     browser = p.chromium.launch(channel="chrome")
     page = browser.new_page()
-    page.goto(HTML_OUT.as_uri(), wait_until="networkidle")
+    page.goto(HTML_OUT.as_uri(), wait_until="load", timeout=60000)
+    page.evaluate("document.fonts.ready.then(() => true)")
     page.pdf(path=str(OUT), format="A4", print_background=True, display_header_footer=True,
              header_template="<div></div>", footer_template=footer, prefer_css_page_size=True)
     browser.close()
