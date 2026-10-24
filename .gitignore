@@ -30,3 +30,6 @@ outputs/runtime/
 Thumbs.db
 .vscode/
 .idea/
+
+# Local credentials - never commit
+token
