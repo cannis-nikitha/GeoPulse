@@ -1,0 +1,56 @@
+{
+ "environment": {
+  "spark_version": "3.5.6",
+  "master": "local[2]",
+  "workers": 1,
+  "cores": 2,
+  "container_cpus": 8,
+  "python": "3.10.12",
+  "real_rows": 580546,
+  "physical_machine": "single host (Docker Desktop / WSL2)"
+ },
+ "results": [
+  {
+   "task": "aggregation",
+   "engine": "spark",
+   "mode": "local[2]",
+   "workers": 1,
+   "cores": 2,
+   "partitions": 8,
+   "dataset_rows": 145100,
+   "fraction": 0.25,
+   "replication": 1,
+   "repeat_index": 0,
+   "seconds": 0.5994,
+   "rows_per_s": 242072.0
+  },
+  {
+   "task": "hotspot_grid",
+   "engine": "spark",
+   "mode": "local[2]",
+   "workers": 1,
+   "cores": 2,
+   "partitions": 8,
+   "dataset_rows": 145100,
+   "fraction": 0.25,
+   "replication": 1,
+   "repeat_index": 0,
+   "seconds": 0.5529,
+   "rows_per_s": 262438.1
+  },
+  {
+   "task": "area_time_join",
+   "engine": "spark",
+   "mode": "local[2]",
+   "workers": 1,
+   "cores": 2,
+   "partitions": 8,
+   "dataset_rows": 145100,
+   "fraction": 0.25,
+   "replication": 1,
+   "repeat_index": 0,
+   "seconds": 0.8558,
+   "rows_per_s": 169552.1
+  }
+ ]
+}

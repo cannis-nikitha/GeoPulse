@@ -85,8 +85,9 @@ datasets:
       dataset_id: i4gi-tjb9
       select: link_id, link_name, borough, link_points, count(*) as n
       group: link_id, link_name, borough, link_points
-      # link geometry rarely changes: one day of readings lists every active link
-      where: "data_as_of between '2023-06-01T00:00:00' and '2023-06-02T00:00:00'"
+      # link geometry rarely changes: three days spread over the period list every active link
+      # (the feed has gaps, e.g. no readings at all on 2023-06-01)
+      where: "(data_as_of between '2019-06-01T00:00:00' and '2019-06-01T23:59:59') or (data_as_of between '2021-03-10T00:00:00' and '2021-03-10T23:59:59') or (data_as_of between '2022-10-15T00:00:00' and '2022-10-15T23:59:59')"
 
   open_meteo_hourly:
     title: Open-Meteo historical weather (ERA5-based reanalysis), hourly

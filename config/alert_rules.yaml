@@ -1,0 +1,35 @@
+# GeoPulse streaming alert rules. Read by the Structured Streaming consumer at start-up.
+# Event time is the observation time of the record (never the wall clock of the replay).
+
+stream:
+  trigger_seconds: 5
+  watermark: "2 hours"          # how late an event may arrive and still be windowed / deduplicated
+  window_minutes: 60            # incident-surge aggregation window (tumbling)
+
+rules:
+  pollution_threshold:
+    enabled: true
+    severity: warning
+    # hourly concentrations; PM2.5 35.5 µg/m³ is the EPA "unhealthy for sensitive groups" breakpoint
+    # (24-h basis, applied here to hourly values as an early-warning screen); NO2 100 ppb is the EPA 1-hour NAAQS.
+    thresholds: {pm25: 35.5, no2: 100}
+
+  severe_incident:
+    enabled: true
+    severity: critical
+    when: {severity_in: [fatal], or_persons_injured_at_least: 3}
+
+  incident_surge:
+    enabled: true
+    severity: warning
+    # threshold per area = max(min_count, ceil(mean_W + z * sd_W)) where mean_W / sd_W are the area's
+    # historical incidents per window (Poisson-style scaling of the hourly baseline in incident_baselines)
+    z: 3.0
+    min_count: 3
+
+  stale_sensor:
+    enabled: true
+    severity: info
+    # a pollution or weather sensor is stale when the newest event time seen across the stream is more
+    # than this many minutes past the sensor's own last event time
+    stale_after_minutes: 180

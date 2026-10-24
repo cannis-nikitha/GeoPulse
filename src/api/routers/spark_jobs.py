@@ -93,3 +93,36 @@ def job_result(job_id: str, limit: int = Query(200, ge=1, le=5000)):
     if sort_col:
         df = df.sort_values(sort_col, ascending=False)
     return envelope(df.to_dict("records"), origin="REAL", sources=[row["output_uri"]], job=row["job_name"])
+
+
+# ------------------------------------------------------------------ benchmarks
+
+@router.get("/benchmarks", summary="Benchmark runs (pandas baseline vs Spark local and standalone)")
+def benchmark_runs():
+    with handle_errors():
+        rows = fetch_all("""SELECT run_id, min(created_at) AS created_at, count(*) AS measurements,
+                                   array_agg(DISTINCT mode) AS modes, array_agg(DISTINCT task) AS tasks,
+                                   max(dataset_rows) AS max_rows
+                            FROM benchmark_runs GROUP BY run_id ORDER BY 2 DESC""")
+    return envelope(rows, origin="REAL")
+
+
+@router.get("/benchmarks/{run_id}", summary="Benchmark summary: medians, throughput, speedup and efficiency")
+def benchmark_detail(run_id: str, task: str | None = None):
+    import pandas as pd
+
+    from src.benchmark.run import summarise
+
+    with handle_errors():
+        rows = fetch_all("SELECT * FROM benchmark_runs WHERE run_id = %s", (run_id,))
+    if not rows:
+        raise HTTPException(404, detail={"code": "not_found", "message": f"benchmark run {run_id} not found"})
+    summary = summarise(rows)
+    if task:
+        summary = summary[summary["task"] == task]
+    env = rows[0]["environment"]
+    return envelope({"environment": env, "summary": summary.where(pd.notna(summary), None).to_dict("records")},
+                    origin="REAL",
+                    notes=["speedup_vs_local1 = T(Spark local[1]) / T(config); efficiency = speedup / cores",
+                           "all Spark modes, including the 2-worker standalone cluster, ran on one physical machine",
+                           "replication > 1 means real rows repeated to scale the dataset, not synthetic records"])
