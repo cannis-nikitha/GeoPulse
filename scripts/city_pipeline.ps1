@@ -3,7 +3,9 @@
 #   .\scripts\city_pipeline.ps1 -SkipIngest   reuse the raw lake zone
 #   .\scripts\city_pipeline.ps1 -WithSpark    also run the Spark jobs (needs --profile spark)
 param([switch]$SkipIngest, [switch]$WithSpark)
-$ErrorActionPreference = "Stop"
+# Native tools (docker, python logging) write progress to stderr; in Windows PowerShell 5.1 that
+# must not be fatal, so failures are detected through $LASTEXITCODE instead.
+$ErrorActionPreference = "Continue"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $py = ".\.venv\Scripts\python.exe"
 function Step($title, [scriptblock]$cmd) {

@@ -1,6 +1,8 @@
 # GeoPulse - one-time setup on Windows 10/11 (PowerShell, from the project root).
 # Prerequisites: Python 3.11, Docker Desktop (WSL2 backend) running, Kaggle CSVs in data\raw\.
-$ErrorActionPreference = "Stop"
+# Native tools (docker, python logging) write progress to stderr; in Windows PowerShell 5.1 that
+# must not be fatal, so failures are detected through $LASTEXITCODE instead.
+$ErrorActionPreference = "Continue"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
 Write-Host "[1/5] Installing Python dependencies" -ForegroundColor Cyan

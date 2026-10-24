@@ -18,7 +18,7 @@ Spatial Big Data intelligence for **New York City**. The backend ingests real pu
 | NYC DOT Traffic Speeds | NYC Open Data | 225,985 link-days, 226,941 borough-hours | 204,993 / 202,592 | aggregated at source (SoQL); 20,169 link-days with no valid reading → rejected; inconsistent borough labels standardised |
 | DOT sensor link geometry | NYC Open Data | 137 | 137 road links | LineStrings rebuilt from point strings, truncated points dropped |
 | Open-Meteo hourly weather | Open-Meteo (CC BY 4.0) | 219,120 | 219,070 | 5 borough grid points; DST transitions → review |
-| US EPA AQS hourly PM2.5 (88101) and NO2 (42602) | US EPA (public domain) | NYC counties only | see `/api/v1/quality/metrics` | secondary-instrument (POC) duplicates rejected; NO2 ppb also converted to µg/m³ (×1.88) |
+| US EPA AQS hourly PM2.5 (88101) and NO2 (42602) | US EPA (public domain) | 324,418 (NYC counties) | 263,298 rows at 7 sites (PM2.5: 96,482 at 5 sites; NO2: 166,816 at 4 sites) | 60,362 secondary-instrument (POC) duplicates rejected; 758 negative readings → review; NO2 ppb also converted to µg/m³ (×1.88) |
 | NYS DOH health facilities | health.data.ny.gov | 589 | 566 (61 hospitals, 505 clinics) | 18 duplicate registrations rejected; 5 without coordinates (incl. Wyckoff Heights Medical Center) → review |
 | FDNY firehouses | NYC Open Data | 219 | 219 | |
 | Borough and 2020 NTA boundaries | NYC DCP | 5 + 262 | 267 areas | MultiPolygons, area km² on the spheroid |
@@ -164,6 +164,7 @@ Each alert has a unique key, so replays and restarts never duplicate alerts.
 - **2019 → 2023:** 530 → 244 recorded collisions per day (−54 %).
 - **Increasing areas** (Mann-Kendall, 2021–2023): 5 of 224 neighbourhoods test as significantly increasing, which is about what chance alone would produce (5.6 expected false positives). The API reports that expectation alongside the results.
 - **Peak time:** Fridays at 16:00.
+- **Air quality:** PM2.5 and NO2 correlate only weakly with daily traffic speed and incidents (|r| ≤ 0.09, coverage about 40 % of borough-days, because only some boroughs have monitors). The Spark pollution job finds 9 days above the EPA 35 µg/m³ daily standard at the Queens site, including the June 2023 wildfire smoke (daily mean 203.5 µg/m³).
 - **Overlapping conditions** (high crash density, high nearby PM2.5, low nearby traffic speed): Midtown–Times Square, Fordham Heights and Murray Hill–Kips Bay. PM2.5 and speed come from the nearest sensor, and the distances are reported.
 
 Every correlation response carries n, coverage, a confidence interval, minimum-sample checks and a no-causation note. Missing weather, speed or pollution values stay null; incident zeros are confirmed zeros.
@@ -241,11 +242,11 @@ Spark-side tests run with `docker compose exec spark python3 -m pytest tests/tes
 - Everything in sections 1–12, including real Spark, Kafka, Structured Streaming, PostGIS, MinIO and OSRM runs.
 
 **Not verified:**
-- A fresh-machine run of `scripts/city_pipeline.ps1` end to end. Its steps were run individually.
+- A fresh-machine run of `scripts/city_pipeline.ps1` including ingestion. On this machine the script ran successfully with `-SkipIngest`, and ingestion was run on its own (the EPA server delivered about 33 KB/s, so the first download took about 75 minutes).
 - The optional LLM classifier, since no API key was available.
 
 **Limitations:**
-- Air quality has only 2 NYC sites reporting hourly regulatory PM2.5. Correlations involving PM2.5 have low coverage, and the API reports it.
+- Air quality covers only 7 EPA hourly sites (5 PM2.5, 4 NO2). Correlations involving pollution therefore cover about 40 % of borough-days, and the API reports it.
 - Weather is one grid point per borough.
 - The traffic-speed feed has gaps (for example, no readings on 2023-06-01).
 - The benchmark ran on a single machine.
