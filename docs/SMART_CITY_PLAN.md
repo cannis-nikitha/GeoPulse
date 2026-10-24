@@ -1,6 +1,6 @@
 # GeoPulse Smart City: Staged Implementation Plan
 
-Status: **staged, awaiting approval**. Drafted 2026-10-24. No code has been changed for this plan yet.
+Status: **implemented** (2026-10-24/25, approved with the recommended decisions: real NYC data, Python 3.11 venv, no MongoDB, optional OSRM, rule-based NL queries, compose profiles). Verification and limitations: docs/SMART_CITY.md §14.
 
 This plan extends the existing GeoPulse project (CPCB air quality, Spark, Kafka, Structured Streaming, HBase,
 Streamlit) into a smart-city incident analytics backend. Per the brief, the focus is backend, pipelines and APIs; the UI
@@ -90,66 +90,66 @@ Basic ETL needs no services at all, which the brief requires.
 ## Part C: Staged implementation (execution order, each stage tested and committed)
 
 ### Stage 0: Foundations
-- [ ] Create `.venv`; add FastAPI, uvicorn, SQLAlchemy 2, psycopg 3, GeoAlchemy2, boto3/s3fs, scipy and httpx to `requirements.txt` (pinned and tested).
-- [ ] Extend `src/config.py` with database, MinIO, Kafka topic, alert threshold and routing settings; update `.env.example` (no secrets).
-- [ ] Docker Compose profiles; `postgis/postgis:16-3.4` and `minio/minio` services with healthchecks and named volumes.
-- [ ] Commit.
+- [x] Create `.venv`; add FastAPI, uvicorn, SQLAlchemy 2, psycopg 3, GeoAlchemy2, boto3/s3fs, scipy and httpx to `requirements.txt` (pinned and tested).
+- [x] Extend `src/config.py` with database, MinIO, Kafka topic, alert threshold and routing settings; update `.env.example` (no secrets).
+- [x] Docker Compose profiles; `postgis/postgis:16-3.4` and `minio/minio` services with healthchecks and named volumes.
+- [x] Commit.
 
 ### Stage 1: Ingestion framework
-- [ ] `src/ingestion/`:
+- [x] `src/ingestion/`:
   - connectors: CSV, JSON and NDJSON, HTTP with paging, timeout and retry;
   - a dataset registry (YAML) declaring the source, URL, licence, schema, units and `data_origin` REAL or SIMULATED.
-- [ ] Downloaders for the plan-A sources (collisions, traffic speeds, Open-Meteo, EPA AQS, OSM hospitals via Overpass, boundaries). Each records the source, licence and retrieval time. When a source is unavailable, the run records it and continues.
-- [ ] Idempotency: a SHA-256 of each raw file plus the source version; re-imports are skipped unless `--force`. An `ingestion_batches` table tracks counts and status.
-- [ ] Sample-data generator (seeded) for tests and the simulator; its output is always tagged SIMULATED.
-- [ ] Tests, then commit.
+- [x] Downloaders for the plan-A sources (collisions, traffic speeds, Open-Meteo, EPA AQS, OSM hospitals via Overpass, boundaries). Each records the source, licence and retrieval time. When a source is unavailable, the run records it and continues.
+- [x] Idempotency: a SHA-256 of each raw file plus the source version; re-imports are skipped unless `--force`. An `ingestion_batches` table tracks counts and status.
+- [x] Sample-data generator (seeded) for tests and the simulator; its output is always tagged SIMULATED.
+- [x] Tests, then commit.
 
 ### Stage 2: ETL and data quality (built on `cleaner.py`)
-- [ ] Generalise `cleaner.py` behind a schema registry. The existing CPCB behaviour stays the same and its tests stay green.
-- [ ] New checks:
+- [x] Generalise `cleaner.py` behind a schema registry. The existing CPCB behaviour stays the same and its tests stay green.
+- [x] New checks:
   - coordinates (WGS-84, inside the city's bounding polygon, (0,0) sentinel);
   - unit normalisation (°F→°C, mph→km/h, ppb↔µg/m³ only where the conversion is defined);
   - identifier and required-field checks.
-- [ ] Three-way split into **accepted / rejected (with reason) / needs_review** (for example coordinates just outside the boundary, or extreme values within physical limits).
-- [ ] Transformation log per job; lake zones `raw/`, `clean/`, `rejected/`, `curated/`; incremental loads by source watermark; rerun of failed jobs.
-- [ ] `etl_jobs`, `etl_job_steps` and `rejected_records` tables; tests; commit.
+- [x] Three-way split into **accepted / rejected (with reason) / needs_review** (for example coordinates just outside the boundary, or extreme values within physical limits).
+- [x] Transformation log per job; lake zones `raw/`, `clean/`, `rejected/`, `curated/`; incremental loads by source watermark; rerun of failed jobs.
+- [x] `etl_jobs`, `etl_job_steps` and `rejected_records` tables; tests; commit.
 
 ### Stage 3: PostGIS spatial database
-- [ ] `db/migrations/` SQL: `areas` (boroughs and neighbourhoods, MultiPolygon, EPSG:4326), `incidents`, `road_segments` and `congestion_obs`, `weather_obs`, `aq_stations` and `aq_obs`, `facilities`, `alerts`, plus job tables. Geography or geometry columns with GiST indexes and B-tree indexes on time.
-- [ ] Bulk loader (COPY) from the clean lake zone; validation with `ST_IsValid` and SRID checks.
-- [ ] Query library (all parameterised): bounding box, radius (`ST_DWithin` on geography), polygon (`ST_Within`), k-nearest (`<->` operator), per-area counts (spatial join), hotspot grid (`ST_SnapToGrid` or H3-style cells), and pollution concentration.
-- [ ] `EXPLAIN ANALYZE` evidence that the spatial indexes are used. Tests run against a real PostGIS test database; commit.
+- [x] `db/migrations/` SQL: `areas` (boroughs and neighbourhoods, MultiPolygon, EPSG:4326), `incidents`, `road_segments` and `congestion_obs`, `weather_obs`, `aq_stations` and `aq_obs`, `facilities`, `alerts`, plus job tables. Geography or geometry columns with GiST indexes and B-tree indexes on time.
+- [x] Bulk loader (COPY) from the clean lake zone; validation with `ST_IsValid` and SRID checks.
+- [x] Query library (all parameterised): bounding box, radius (`ST_DWithin` on geography), polygon (`ST_Within`), k-nearest (`<->` operator), per-area counts (spatial join), hotspot grid (`ST_SnapToGrid` or H3-style cells), and pollution concentration.
+- [x] `EXPLAIN ANALYZE` evidence that the spatial indexes are used. Tests run against a real PostGIS test database; commit.
 
 ### Stage 4: FastAPI analytics backend
-- [ ] `src/api/` with routers: `health`, `ingestion`, `etl`, `incidents`, `pollution`, `weather`, `facilities`, `areas`, `analytics`, `trends`, `spark`, `benchmarks`, `streaming`, `alerts`, `predictions`, `ask`.
-- [ ] Pydantic request and response models, a consistent error envelope, pagination (limit/offset with caps), CSV export, a statement timeout, and connection pooling.
-- [ ] OpenAPI docs at `/docs`; API tests with httpx; commit.
+- [x] `src/api/` with routers: `health`, `ingestion`, `etl`, `incidents`, `pollution`, `weather`, `facilities`, `areas`, `analytics`, `trends`, `spark`, `benchmarks`, `streaming`, `alerts`, `predictions`, `ask`.
+- [x] Pydantic request and response models, a consistent error envelope, pagination (limit/offset with caps), CSV export, a statement timeout, and connection pooling.
+- [x] OpenAPI docs at `/docs`; API tests with httpx; commit.
 
 ### Stage 5: Data lake on MinIO and Spark jobs
-- [ ] MinIO buckets per zone, with versioned dataset paths (`curated/incidents/v=YYYYMMDD/…`) and a manifest with row counts and checksums.
-- [ ] Spark `s3a` configuration (hadoop-aws jar baked into the image).
-- [ ] Jobs: incident aggregation by area, type and time; hotspot grid; pollution exceedance; historical statistics; skew handling (salting demo).
-- [ ] Each job takes configurable sizes and partitions; empty-input and failure handling; a `spark_jobs` metadata table; submit and result APIs (async, polled).
-- [ ] Documented multi-worker path: `cluster` profile with a Spark master and 2 workers. Commit.
+- [x] MinIO buckets per zone, with versioned dataset paths (`curated/incidents/v=YYYYMMDD/…`) and a manifest with row counts and checksums.
+- [x] Spark `s3a` configuration (hadoop-aws jar baked into the image).
+- [x] Jobs: incident aggregation by area, type and time; hotspot grid; pollution exceedance; historical statistics; skew handling (salting demo).
+- [x] Each job takes configurable sizes and partitions; empty-input and failure handling; a `spark_jobs` metadata table; submit and result APIs (async, polled).
+- [x] Documented multi-worker path: `cluster` profile with a Spark master and 2 workers. Commit.
 
 ### Stage 6: Benchmarks
-- [ ] Tasks: aggregation, grid hotspot and an area-time join, at dataset sizes of about 0.25 M, 1 M and the full 2 M+ rows (larger only if the collision data supports it, never by inventing rows; if needed, replicate rows with an explicit `replica_id`, documented as replication).
-- [ ] Configurations: a pandas single-process baseline; Spark `local[1]` as the single-worker baseline; `local[2/4/8]`; and the standalone cluster with 2 workers.
-- [ ] Record wall time, throughput, partitions and worker count; speedup = T<sub>baseline</sub> / T<sub>distributed</sub>; efficiency = speedup / workers.
-- [ ] Results go in a table and an API with the methodology. The write-up states plainly that all workers share one 12-core machine. Commit.
+- [x] Tasks: aggregation, grid hotspot and an area-time join, at dataset sizes of about 0.25 M, 1 M and the full 2 M+ rows (larger only if the collision data supports it, never by inventing rows; if needed, replicate rows with an explicit `replica_id`, documented as replication).
+- [x] Configurations: a pandas single-process baseline; Spark `local[1]` as the single-worker baseline; `local[2/4/8]`; and the standalone cluster with 2 workers.
+- [x] Record wall time, throughput, partitions and worker count; speedup = T<sub>baseline</sub> / T<sub>distributed</sub>; efficiency = speedup / workers.
+- [x] Results go in a table and an API with the methodology. The write-up states plainly that all workers share one 12-core machine. Commit.
 
 ### Stage 7: Streaming and alerts
-- [ ] Simulator for incident, pollution and weather topics (configurable rate, late-event and duplicate injection, sensor dropout), labelled SIMULATED. An optional replay mode uses real historical NYC records.
-- [ ] Structured Streaming consumer:
+- [x] Simulator for incident, pollution and weather topics (configurable rate, late-event and duplicate injection, sensor dropout), labelled SIMULATED. An optional replay mode uses real historical NYC records.
+- [x] Structured Streaming consumer:
   - per-topic schemas, validation, watermark and dedupe (reusing the patterns already proven);
   - configurable windows;
   - alert rules from a YAML config: AQ threshold, incident surge per area and window (z-score against history), severe incident, and stale sensor (no update for N minutes, via `flatMapGroupsWithState` or a periodic check).
-- [ ] Alert dedupe key (rule, area, window); events and alerts written to PostGIS; checkpoints; status heartbeat; APIs for recent events, alert history and job status. Commit.
+- [x] Alert dedupe key (rule, area, window); events and alerts written to PostGIS; checkpoints; status heartbeat; APIs for recent events, alert history and job status. Commit.
 
 ### Stage 8: Correlation, trends and prediction
-- [ ] Correlation: area × hour/day joins; Pearson and Spearman with n, p-value and confidence interval; minimum-sample and coverage checks; an "association, not causation" note in every response; a multi-condition overlap score.
-- [ ] Trends: day, week and month aggregates via materialised views; period comparison with a valid-baseline check for % change; rankings; recurring-pattern detection (hour × weekday profile); coverage and observation counts; missing kept separate from zero.
-- [ ] Hotspot risk model:
+- [x] Correlation: area × hour/day joins; Pearson and Spearman with n, p-value and confidence interval; minimum-sample and coverage checks; an "association, not causation" note in every response; a multi-condition overlap score.
+- [x] Trends: day, week and month aggregates via materialised views; period comparison with a valid-baseline check for % change; rankings; recurring-pattern detection (hour × weekday profile); coverage and observation counts; missing kept separate from zero.
+- [x] Hotspot risk model:
   - unit: grid cells (about 1 km) × 1 day;
   - target: whether the cell's incidents exceed its own 90th-percentile day in the next window;
   - features: lagged counts, rolling means, hour and weekday, rainfall and temperature, congestion;
@@ -157,26 +157,26 @@ Basic ETL needs no services at all, which the brief requires.
   - models: RandomForest and gradient boosting; chronological backtest;
   - metrics: ROC-AUC, PR-AUC, Brier score and precision@k against the baselines;
   - uncertainty: tree-ensemble spread or bootstrap intervals.
-- [ ] Model registry (version, configuration, features, metrics); risk API labelled **experimental risk estimate**; a retraining command. Commit.
+- [x] Model registry (version, configuration, features, metrics); risk API labelled **experimental risk estimate**; a retraining command. Commit.
 
 ### Stage 9: Emergency facilities and routing
-- [ ] Nearby facilities (PostGIS kNN and radius, with filters). Optional OSRM `table` and `route` calls for travel time, with timeouts and unreachable handling. The response always carries `straight_line_km` and, when available, `road_travel_min` from OSRM, labelled separately.
-- [ ] Facility capabilities (beds, emergency department) are shown only when OSM tags state them, and are labelled "per OSM tag".
-- [ ] Commit.
+- [x] Nearby facilities (PostGIS kNN and radius, with filters). Optional OSRM `table` and `route` calls for travel time, with timeouts and unreachable handling. The response always carries `straight_line_km` and, when available, `road_travel_min` from OSRM, labelled separately.
+- [x] Facility capabilities (beds, emergency department) are shown only when OSM tags state them, and are labelled "per OSM tag".
+- [x] Commit.
 
 ### Stage 10: Ask GeoPulse (natural language)
-- [ ] Intent catalogue (top areas by incidents, pollution exceedances, nearest hospitals, rainfall vs incidents, increasing trends, …). Each intent maps to one approved function with typed, validated slots: area, date range, category, threshold, limit.
-- [ ] Rule-based parser (patterns plus a date-expression resolver, for example "last month", relative to the latest data date, stated in the response).
-- [ ] Clarification responses when a required slot is missing or the question is ambiguous.
-- [ ] Optional LLM mode that only selects an intent and fills slots, with an allow-list, a prompt-injection guard, and length, rate and time limits.
-- [ ] Response contains: the interpretation, filters, data, a summary generated from the executed results, visualisation hints, sources and period. Every query is logged. Commit.
+- [x] Intent catalogue (top areas by incidents, pollution exceedances, nearest hospitals, rainfall vs incidents, increasing trends, …). Each intent maps to one approved function with typed, validated slots: area, date range, category, threshold, limit.
+- [x] Rule-based parser (patterns plus a date-expression resolver, for example "last month", relative to the latest data date, stated in the response).
+- [x] Clarification responses when a required slot is missing or the question is ambiguous.
+- [x] Optional LLM mode that only selects an intent and fills slots, with an allow-list, a prompt-injection guard, and length, rate and time limits.
+- [x] Response contains: the interpretation, filters, data, a summary generated from the executed results, visualisation hints, sources and period. Every query is logged. Commit.
 
 ### Stage 11: Reliability, docs and final verification
-- [ ] Health endpoints per dependency; structured logging (JSON) for ETL, Spark, streaming and API timings; resource limits.
-- [ ] Tests across validation, ETL, spatial queries (PostGIS), analytics, API, NL parser and alert rules. Run them all.
-- [ ] README section, architecture and data-flow diagrams (Mermaid + SVG), Windows/VS Code setup, venv steps, the start command for every component, and a verify-dependencies script.
-- [ ] Update the technical-reference PDF generator to include the new algorithms.
-- [ ] Final summary: files, technologies, features, commands, test results, and anything incomplete. Commit; push only when asked.
+- [x] Health endpoints per dependency; structured logging (JSON) for ETL, Spark, streaming and API timings; resource limits.
+- [x] Tests across validation, ETL, spatial queries (PostGIS), analytics, API, NL parser and alert rules. Run them all.
+- [x] README section, architecture and data-flow diagrams (Mermaid + SVG), Windows/VS Code setup, venv steps, the start command for every component, and a verify-dependencies script.
+- [x] Update the technical-reference PDF generator to include the new algorithms.
+- [x] Final summary: files, technologies, features, commands, test results, and anything incomplete. Commit; push only when asked.
 
 ---
 

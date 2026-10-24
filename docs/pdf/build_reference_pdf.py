@@ -203,6 +203,111 @@ if ml:
         rf=m["RandomForest"]["mae"], base=m["Persistence baseline"]["mae"],
         gain=ml["mae_improvement_vs_baseline_pct"], lr_rmse=m["LinearRegression"]["rmse"]),)
 
+CITY_ALGOS = [
+    ("S1", "Idempotent multi-source ingestion", "src/ingestion/run.py, connectors.py",
+     "Fetches every registered NYC source into the raw lake zone exactly once per content version.",
+     ["Read the dataset registry (config/datasets.yaml): connector, parameters, licence, data_origin REAL or SIMULATED.",
+      "Split each source into partitions (year or month windows, borough grid points, EPA parameter-years).",
+      "Skip a partition when its file exists and its SHA-256 equals the manifest entry (unless --force).",
+      "Fetch with httpx: timeouts, exponential back-off on 429/5xx; SoQL paging; EPA zips streamed and filtered to NYC counties.",
+      "Record rows, bytes, SHA-256, request and status per partition; record the batch (JSONL + PostGIS)."],
+     "skip(p) &#8660; status(p)=COMPLETE &#8743; sha256(file<sub>p</sub>) = manifest<sub>p</sub>", "O(partitions) requests",
+     "Unavailable sources mark partitions FAILED; the run continues with the others."),
+    ("S2", "Three-way ETL classification", "src/etl/city_transforms.py · classify()",
+     "Routes every record to accepted, rejected or review with an explicit reason.",
+     ["Standardise columns, coerce numerics and null implausible values with cleaner.py.",
+      "Parse local NYC time with an explicit format and localise to UTC; DST-ambiguous or nonexistent times are flagged.",
+      "Evaluate ordered rules (mask, status, reason); the first matching rule wins: rejected rules first, then review rules.",
+      "Write accepted rows to clean/, others to rejected/ or review/ with the reason; keep provenance columns."],
+     "status(r) = first matching rule, else accepted", "O(N x rules)",
+     "Missing, (0,0), out-of-domain or out-of-city coordinates go to review, never to a guessed location."),
+    ("S3", "Incremental ETL state", "src/etl/city_pipeline.py",
+     "Reprocesses only raw partitions whose content changed and supports retrying failures.",
+     ["Load data/lake/_etl_state.json (dataset, partition -> raw SHA-256, status, job).",
+      "Skip a partition when its status is SUCCESS and the SHA-256 is unchanged; --retry-failed selects FAILED only.",
+      "Run the transform, write the zones, update the state atomically after each partition, record job and steps."],
+     "process(p) &#8660; force &#8744; sha(p) &#8800; state(p).sha &#8744; failed(p)", "O(changed partitions)", ""),
+    ("S4", "Bulk spatial load with spatial joins", "src/db/load.py",
+     "Moves clean Parquet into PostGIS idempotently and attaches neighbourhoods.",
+     ["COPY each Parquet file (as CSV text) into a temporary staging table.",
+      "INSERT ... SELECT with ST_MakePoint / ST_GeomFromGeoJSON / ST_GeomFromText and ON CONFLICT handling.",
+      "Record (table, file, etl_job_id) in lake_loads so each file loads once per ETL version.",
+      "Spatial join: UPDATE ... SET nta_id FROM areas WHERE ST_Within(point, polygon); derive missing boroughs from the NTA."],
+     "nta(p) = a such that ST_Within(p, a.geom)", "O(N log M) with GiST", "579,757 of 580,546 crashes fall inside an NTA."),
+    ("S5", "Spatial queries and grid hotspots", "src/analytics/spatial.py",
+     "Bounding-box, radius, polygon, k-nearest and hotspot queries on PostGIS with bound parameters.",
+     ["Radius: ST_DWithin(geom::geography, point::geography, r) on a geography expression index (metres).",
+      "Polygon: ST_IsValid and an area cap, then ST_Within; k-nearest: ORDER BY geom::geography <-> point.",
+      "Hotspots: transform to EPSG:32618, bin by floor(x/c), floor(y/c); z = (n - mean) / sd over non-empty cells.",
+      "Deterministic paging with a unique tie-breaker - found by tests: many crashes share intersection coordinates."],
+     "z<sub>cell</sub> = (n<sub>cell</sub> - &#956;) / &#963;", "index scans; KNN O(k log N)", ""),
+    ("S6", "Data-lake versioning", "src/lake/s3.py",
+     "Keeps every dataset version in MinIO without duplicate uploads.",
+     ["Enable S3 bucket versioning; upload zone files with sha256 and etl_job_id object metadata.",
+      "HEAD each key first and skip when the stored sha256 equals the local file's.",
+      "Write a manifest per sync with keys, sizes, sha256 and S3 VersionIds; Spark writes curated/ through s3a://."],
+     "upload &#8660; sha256(local) &#8800; sha256(remote metadata)", "O(files)", ""),
+    ("S7", "Spark jobs with skew handling", "src/spark/city_jobs.py",
+     "Distributed aggregation over the curated lake, with key salting for hot cells.",
+     ["Export enriched incidents from PostGIS with a JDBC read partitioned by year.",
+      "Hotspots: grid keys; with --salt s add a random salt in [0, s), aggregate by (key, salt), then by key.",
+      "Pollution: daily station means with the EPA 75 % completeness rule (>= 18 h) and exceedance counts.",
+      "Record every run (master, workers, partitions, rows, duration, status) in spark_jobs."],
+     "count(k) = &#931;<sub>s</sub> count(k, s)", "two shuffles when salted", ""),
+    ("S8", "Benchmark methodology", "src/benchmark/",
+     "Measures pandas vs Spark scaling honestly.",
+     ["Identical tasks (aggregation, grid hotspot, area-time join); larger sizes only by replicating real rows.",
+      "Cache inputs before timing; Spark actions use the noop sink; 3 repeats, median reported.",
+      "Wait for all standalone executors to register before timing (an earlier run was mislabelled without this).",
+      "speedup = T(local[1]) / T(config); efficiency = speedup / cores; findings generated from the numbers."],
+     "S = T<sub>1</sub> / T<sub>p</sub>,  E = S / p", "", "All configurations ran on one physical machine."),
+    ("S9", "Streaming validation, dedupe and alert rules", "src/streaming/city_consumer.py",
+     "Turns Kafka events into stored events and deduplicated alerts.",
+     ["from_json with an explicit schema; NULL-safe CASE rules give a reject reason (rejects are stored).",
+      "Valid events stored with ON CONFLICT (event_id); surge query uses a 2 h watermark and dropDuplicatesWithinWatermark.",
+      "Rules: hourly PM2.5/NO2 thresholds, severe incidents, NTA surge >= max(min, ceil(&#956;W + z&#963;&#8730;W)), stale sensors.",
+      "Stale sensors use an event-time clock per data_mode - simulated time must not age real sensors (bug found in testing).",
+      "alert_key = rule | entity | window or event, inserted ON CONFLICT DO NOTHING: no duplicates on replay or restart."],
+     "threshold<sub>NTA</sub> = max(m, &#8968;&#956;W + z&#963;&#8730;W&#8969;)", "per micro-batch", ""),
+    ("S10", "Correlation with coverage checks", "src/analytics/correlation.py",
+     "Pearson/Spearman between borough-day metrics without overstating results.",
+     ["Read pairs from the borough-day panel; drop pairs with a missing side and report coverage.",
+      "Require n >= 30 and non-constant inputs, otherwise return no coefficient.",
+      "Report r, p, a Fisher-z 95 % CI and strength; wet vs dry days by Mann-Whitney U.",
+      "Attach a causation disclaimer and pooling warnings to every response."],
+     "CI = tanh(atanh(r) &#177; 1.96 se), se = 1/&#8730;(n-3)", "O(n log n)", "Rainfall vs incidents: r = 0.015 (p = 0.15)."),
+    ("S11", "Trend detection", "src/analytics/trends.py",
+     "Finds areas with increasing incident activity and compares periods safely.",
+     ["Monthly NTA series from mv_nta_month (complete grid, confirmed zeros).",
+      "Kendall's tau of counts vs time (Mann-Kendall) and the Theil-Sen slope; keep tau > 0 with p < alpha.",
+      "Report the expected number of false positives (tested x alpha / 2) alongside the hits.",
+      "Period comparison per calendar day; % change only with >= 7 days per period and a non-zero baseline."],
+     "slope = median((y<sub>j</sub> - y<sub>i</sub>) / (j - i))", "O(n&#178;) per short series", ""),
+    ("S12", "Experimental risk model", "src/ml/hotspot_risk.py",
+     "Ranks neighbourhoods by the chance of an unusually high-incident day.",
+     ["Complete NTA x day grid; features from past days only (lags, rolling and expanding means).",
+      "Target: incidents(D) > max(p90 of the previous 365 days, 1) - adaptive, avoids the drift of a fixed threshold.",
+      "Chronological split: 2020-21 train, 2022 validation (selection by PR-AUC), 2023 test.",
+      "RandomForest / HistGradientBoosting vs historical-rate and yesterday baselines (ROC-AUC, PR-AUC, Brier, precision@20).",
+      "Uncertainty = standard deviation of the trees' probabilities; versioned registry."],
+     "y<sub>D</sub> = 1[n<sub>D</sub> > max(Q<sub>0.9</sub>(n<sub>D-365..D-1</sub>), 1)]", "",
+     "2023 PR-AUC 0.066 vs 0.058 baseline - a modest gain."),
+    ("S13", "Facility routing", "src/facilities/routing.py",
+     "Nearest hospitals by straight line, re-ranked by road travel time when OSRM is available.",
+     ["PostGIS KNN candidates (type filter, radius) with great-circle distance.",
+      "OSRM table service from the origin to all candidates (durations, distances, snapping distances).",
+      "Rank by road time; unreachable candidates last; warn when the origin is far from a road.",
+      "Without OSRM, rank by straight-line distance and say so; never infer capacity or services."],
+     "rank = argsort(road duration), else argsort(distance)", "one OSRM request", ""),
+    ("S14", "Ask GeoPulse query mapping", "src/nlq/engine.py, slots.py",
+     "Answers everyday questions with approved analyses only.",
+     ["Sanitise (length, control characters) and screen for injection patterns.",
+      "Score intent patterns; ties or no match lead to clarification or 'unsupported' (an optional LLM may only pick an intent).",
+      "Extract slots: dates relative to the latest data day, limits, places, severity, pollutant, threshold, ids, coordinates.",
+      "Execute the mapped parameterised function; return interpretation, summary, data, visualisation, sources, period; log it."],
+     "answer = f<sub>intent</sub>(validated slots)", "", "No SQL is ever produced from the question text."),
+]
+
 SCRIPTS = [
     ("run_etl.py", "python run_etl.py", "Inspect + clean all five CSVs; exit 0/1/2."),
     ("scripts/setup.ps1", ".\\scripts\\setup.ps1", "Install deps, build/start containers, ETL, Spark jobs, HBase check."),
@@ -214,7 +319,14 @@ SCRIPTS = [
     ("src/spatial/build_city_reference.py", "python -m src.spatial.build_city_reference", "Rebuild GeoNames reference points."),
     ("src/ops/stream_control.py", "python -m src.ops.stream_control status", "CLI start/stop/status for streaming."),
     ("src/streaming/kafka_admin.py", "python -m src.streaming.kafka_admin", "Create the Kafka topic."),
-    ("docker-compose.yml", "docker compose up -d", "Kafka 3.9.1 (KRaft), HBase 2.1, Spark 3.5.6 runtime."),
+    ("docker-compose.yml", "docker compose --profile core|spark|stream|cluster|routing|legacy up -d",
+     "PostGIS, MinIO, Kafka, Spark (+ standalone cluster), OSRM, HBase - started by profile."),
+    ("scripts/city_pipeline.ps1", ".\\scripts\\city_pipeline.ps1 [-WithSpark]", "Smart-city ingest, ETL, load, views, baselines, lake sync."),
+    ("scripts/start_api.ps1", ".\\scripts\\start_api.ps1", "FastAPI on http://localhost:8000/docs."),
+    ("scripts/verify.ps1", ".\\scripts\\verify.ps1", "Check packages, services and loaded data."),
+    ("scripts/build_osrm.ps1", ".\\scripts\\build_osrm.ps1", "Optional: build the NYC road graph for OSRM."),
+    ("src/benchmark/run.py", "python -m src.benchmark.run --cluster", "pandas vs Spark benchmark with report."),
+    ("src/ml/hotspot_risk.py", "python -m src.ml.hotspot_risk train --activate", "Train and register the risk model."),
     ("tests/", "python -m pytest", "Host tests; Spark tests run in the container."),
 ]
 
@@ -274,7 +386,7 @@ steps_rows = "".join(
     f"<td>{format(s.get('output_rows', s.get('events_written', 0)) or 0, ',')}</td><td>{s.get('duplicates_removed', '—')}</td></tr>"
     for k, s in etl.get("steps", {}).items())
 
-toc = "".join(f"<li><span>{a[0]}</span>{escape(a[1])}</li>" for a in ALGOS)
+toc = "".join(f"<li><span>{a[0]}</span>{escape(a[1])}</li>" for a in ALGOS + CITY_ALGOS)
 
 css = f"""
 @page {{ size: A4; margin: 20mm 17mm 18mm 17mm; }}
@@ -385,15 +497,15 @@ html = f"""<!doctype html><html><head><meta charset="utf-8">
 <div class="cover"><div class="grid"></div><div class="ring"></div><div class="ring2"></div><div class="inner">
   <div class="eyebrow">Big Data Analytics · Technical Reference</div>
   <h1>GeoPulse</h1>
-  <div class="sub">Real-Time Spatial Big Data Analytics and Air Quality Intelligence</div>
+  <div class="sub">Spatial Big Data Analytics: Air-Quality Intelligence and Smart-City Incident Analytics</div>
   <div class="bar"></div>
   <div class="doc">Algorithms, scripts and complete source code</div>
   <div class="stack">{''.join(f'<i>{s}</i>' for s in ['Python ETL', 'Apache Spark RDD', 'Spark SQL', 'Spark ML', 'Apache Kafka',
-     'Spark Structured Streaming', 'Apache HBase', 'Haversine / GeoNames', 'Streamlit · Plotly · PyDeck', 'Docker Compose'])}</div>
+     'Spark Structured Streaming', 'Apache HBase', 'Haversine / GeoNames', 'Streamlit · Plotly · PyDeck', 'PostGIS', 'MinIO data lake', 'FastAPI', 'OSRM routing', 'Docker Compose'])}</div>
 </div>
 <div class="meta">
-  <div><b>Dataset</b><span>CPCB India air quality<br>2015 – 2020 (Kaggle)</span></div>
-  <div><b>Scale</b><span>3.4 M observations<br>26 cities · 230 stations</span></div>
+  <div><b>Datasets</b><span>CPCB India 2015-2020<br>NYC open data 2019-2023</span></div>
+  <div><b>Scale</b><span>CPCB 3.4 M observations<br>NYC 580 k crashes + 1.5 M hourly rows</span></div>
   <div><b>Repository</b><span>github.com/cannis-nikitha<br>/GeoPulse</span></div>
   <div><b>Edition</b><span>{date.today():%d %B %Y}<br>{len(code_files)} files · {total_lines:,} lines</span></div>
 </div></div>
@@ -403,9 +515,9 @@ html = f"""<!doctype html><html><head><meta charset="utf-8">
   <p class="lead">This reference explains every algorithm used in GeoPulse - what it does, the exact steps, the governing
   formula and where it lives in the code - followed by the operational scripts and the complete, line-numbered source
   of the project. All figures quoted are taken from the recorded run artifacts in <code>outputs/</code>.</p>
-  <div class="toc2"><b>1</b><span>System overview and architecture</span><b>2</b><span>Algorithms (A1 – A18)</span>
-  <b>3</b><span>Results from the verified runs</span><b>4</b><span>Scripts and commands</span>
-  <b>5</b><span>Complete source code ({len(code_files)} files)</span></div>
+  <div class="toc2"><b>1</b><span>System overview and architecture</span><b>2</b><span>Air-quality algorithms (A1 – A18)</span><b>3</b><span>Smart-city backend algorithms (S1 – S14)</span>
+  <b>4</b><span>Results from the verified runs</span><b>5</b><span>Scripts and commands</span>
+  <b>6</b><span>Complete source code ({len(code_files)} files)</span></div>
   <div class="lbl">Algorithm index</div><ul class="toc">{toc}</ul>
 </section>
 
@@ -432,12 +544,19 @@ html = f"""<!doctype html><html><head><meta charset="utf-8">
 </section>
 
 <section class="chapter">
-  <div class="kicker">Chapter 2</div><h2>Algorithms<small>Eighteen algorithms, in pipeline order</small></h2>
+  <div class="kicker">Chapter 2</div><h2>Air-quality algorithms<small>Eighteen algorithms of the CPCB module, in pipeline order</small></h2>
   {''.join(algo_html(a) for a in ALGOS)}
 </section>
 
 <section class="chapter">
-  <div class="kicker">Chapter 3</div><h2>Results from the verified runs<small>Read from outputs/reports at build time</small></h2>
+  <div class="kicker">Chapter 3</div><h2>Smart-city backend algorithms<small>New York City: ingestion, ETL, PostGIS, lake, Spark, streaming, analytics, ML, routing, NL queries</small></h2>
+  <p class="lead">Real NYC public data (collisions, traffic speeds, weather, EPA air quality, facilities and boundaries,
+  2019-2023) served through a FastAPI backend. Full documentation: docs/SMART_CITY.md.</p>
+  {''.join(algo_html(a) for a in CITY_ALGOS)}
+</section>
+
+<section class="chapter">
+  <div class="kicker">Chapter 4</div><h2>Results from the verified runs<small>Read from outputs/reports at build time</small></h2>
   <div class="kpis">{''.join(f'<div class="kpi"><b>{v}</b><span>{l}</span></div>' for v, l in kpis)}</div>
   <div class="lbl">ETL record flow (run {etl.get('run_id', '—')})</div>
   <table class="t"><tr><th>Step</th><th>Status</th><th>Input rows</th><th>Output rows</th><th>Duplicates removed</th></tr>{steps_rows}</table>
@@ -455,7 +574,7 @@ html = f"""<!doctype html><html><head><meta charset="utf-8">
 </section>
 
 <section class="chapter">
-  <div class="kicker">Chapter 4</div><h2>Scripts and commands<small>Run from the GeoPulse folder in Windows PowerShell</small></h2>
+  <div class="kicker">Chapter 5</div><h2>Scripts and commands<small>Run from the GeoPulse folder in Windows PowerShell</small></h2>
   <table class="t"><tr><th>Script</th><th>Command</th><th>Purpose</th></tr>
   {''.join(f'<tr><td><code>{escape(f)}</code></td><td><code>{escape(c)}</code></td><td>{escape(p)}</td></tr>' for f, c, p in SCRIPTS)}</table>
   <div class="callout"><b>First run.</b> Start Docker Desktop (WSL2 backend), place the Kaggle CSVs in <code>data\\raw\\</code>, then run
@@ -463,7 +582,7 @@ html = f"""<!doctype html><html><head><meta charset="utf-8">
 </section>
 
 <section class="chapter">
-  <div class="kicker">Chapter 5</div><h2>Complete source code<small>{len(code_files)} files · {total_lines:,} lines · line-numbered</small></h2>
+  <div class="kicker">Chapter 6</div><h2>Complete source code<small>{len(code_files)} files · {total_lines:,} lines · line-numbered</small></h2>
   <table class="t"><tr><th>File</th><th>Lines</th></tr>
   {''.join(f'<tr><td><code>{escape(f)}</code></td><td>{len((ROOT / f).read_text(encoding="utf-8", errors="replace").splitlines())}</td></tr>' for f in code_files)}</table>
   {''.join(listing(f) for f in code_files)}
