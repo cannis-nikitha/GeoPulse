@@ -106,7 +106,7 @@ def incidents_in_bbox(min_lon, min_lat, max_lon, max_lat, f: IncidentFilter, lim
     base = sql.SQL("SELECT {} FROM incidents i WHERE i.geom && ST_MakeEnvelope(%(x1)s, %(y1)s, %(x2)s, %(y2)s, 4326) "
                    "AND {}").format(INCIDENT_COLUMNS, where)
     return _page(base, {**p, "x1": min_lon, "y1": min_lat, "x2": max_lon, "y2": max_lat}, limit, offset,
-                 sql.SQL("occurred_at DESC"))
+                 sql.SQL("occurred_at DESC, incident_id"))
 
 
 def incidents_in_radius(lat, lon, radius_m, f: IncidentFilter, limit=100, offset=0) -> dict:
@@ -118,7 +118,7 @@ def incidents_in_radius(lat, lon, radius_m, f: IncidentFilter, limit=100, offset
                       AS distance_m FROM incidents i
                       WHERE ST_DWithin(i.geom::geography, ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography, %(r)s)
                       AND {}""").format(INCIDENT_COLUMNS, where)
-    return _page(base, {**p, "lat": lat, "lon": lon, "r": radius_m}, limit, offset, sql.SQL("distance_m"))
+    return _page(base, {**p, "lat": lat, "lon": lon, "r": radius_m}, limit, offset, sql.SQL("distance_m, incident_id"))
 
 
 def parse_polygon(geojson: dict | str) -> str:
@@ -139,7 +139,7 @@ def incidents_in_polygon(geojson, f: IncidentFilter, limit=100, offset=0) -> dic
     where, p = f.where()
     base = sql.SQL("SELECT {} FROM incidents i WHERE ST_Within(i.geom, ST_SetSRID(ST_GeomFromGeoJSON(%(poly)s), 4326)) "
                    "AND {}").format(INCIDENT_COLUMNS, where)
-    return _page(base, {**p, "poly": gj}, limit, offset, sql.SQL("occurred_at DESC"))
+    return _page(base, {**p, "poly": gj}, limit, offset, sql.SQL("occurred_at DESC, incident_id"))
 
 
 def polygon_summary(geojson, f: IncidentFilter) -> dict:
