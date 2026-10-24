@@ -1,65 +1,71 @@
-"""
-Unit Tests for GeoPulse Streaming Schema & Consumer Validation
-"""
+"""Tests for the streaming event schema (build + validate) and replay metadata."""
 
+import json
+
+import pandas as pd
 import pytest
-from src.streaming.event_schema import validate_streaming_event, enrich_with_replay_metadata
-from src.streaming.spark_streaming_consumer import compute_time_window_aggregations
+
+from src.streaming.event_schema import (
+    DATA_MODE, build_event, stamp_for_replay, validate_event,
+)
 
 
-def test_validate_valid_event():
-    valid_event = {
-        "City": "Delhi",
-        "event_timestamp": "2020-05-01T12:00:00Z",
-        "AQI": 240.0,
-        "PM2.5": 95.0
-    }
-    is_valid, reason = validate_streaming_event(valid_event)
-    assert is_valid is True
-    assert reason is None
+def _record(**over):
+    rec = {"City": "Delhi", "Datetime": pd.Timestamp("2020-06-30 13:00:00"), "AQI": 120.0,
+           "PM2.5": 41.2, "PM10": float("nan"), "AQI_Category": "Moderate",
+           "source_file": "city_hour.csv", "source_line": 99}
+    rec.update(over)
+    return rec
 
 
-def test_validate_invalid_event_missing_field():
-    invalid_event = {
-        "event_timestamp": "2020-05-01T12:00:00Z",
-        "AQI": 240.0
-    }
-    is_valid, reason = validate_streaming_event(invalid_event)
-    assert is_valid is False
-    assert "Missing mandatory field 'City'" in reason
+def test_build_event_city_hour():
+    evt = build_event(_record(), "city_hour")
+    assert evt["event_id"] == "city_hour:Delhi:2020063013"
+    assert evt["observed_at"] == "2020-06-30T13:00:00+05:30"   # IST, never 'Z'
+    assert evt["data_mode"] == DATA_MODE
+    assert evt["source_type"] == "city" and evt["station_id"] is None
+    assert evt["pm25"] == 41.2 and evt["pm10"] is None          # NaN -> null, not 0
+    assert evt["source_line"] == 99
+    json.dumps(evt)
+    assert validate_event(evt) == (True, None)
 
 
-def test_validate_out_of_bounds_metric():
-    anomalous_event = {
-        "City": "Mumbai",
-        "event_timestamp": "2020-05-01T12:00:00Z",
-        "AQI": 99999.0  # Impossible value
-    }
-    is_valid, reason = validate_streaming_event(anomalous_event)
-    assert is_valid is False
-    assert "exceeds physical range limits" in reason
+def test_build_event_station_hour():
+    evt = build_event(_record(StationId="DL001"), "station_hour")
+    assert evt["source_type"] == "station"
+    assert evt["entity_id"] == "DL001" and evt["station_id"] == "DL001"
+    assert validate_event(evt)[0]
 
 
-def test_enrich_with_replay_metadata():
-    raw = {"City": "Bengaluru", "event_timestamp": "2020-05-01T12:00:00Z"}
-    enriched = enrich_with_replay_metadata(raw, sequence_num=42)
+@pytest.mark.parametrize("mutate,reason", [
+    (lambda e: e.pop("entity_id"), "missing required field 'entity_id'"),
+    (lambda e: e.update(observed_at="2020-06-30 13:00"), "UTC offset"),
+    (lambda e: e.update(observed_at="yesterday"), "invalid observed_at"),
+    (lambda e: e.update(aqi=-4.0), "outside valid range"),
+    (lambda e: e.update(pm25="high"), "must be numeric"),
+    (lambda e: e.update(data_mode="LIVE"), "unexpected data_mode"),
+    (lambda e: e.update(aqi_category="Hazardous"), "unknown aqi_category"),
+])
+def test_validate_event_rejects_malformed(mutate, reason):
+    evt = build_event(_record(), "city_hour")
+    mutate(evt)
+    ok, why = validate_event(evt)
+    assert not ok and reason in why
 
-    assert enriched["data_mode"] == "REPLAYED_HISTORICAL_DATA"
-    assert enriched["stream_sequence_id"] == 42
-    assert "emitted_at_utc" in enriched
+
+def test_validate_event_rejects_event_without_measurements():
+    evt = build_event(_record(AQI=None, **{"PM2.5": None}), "city_hour")
+    assert validate_event(evt) == (False, "event carries no measurements")
 
 
-def test_compute_time_window_aggregations():
-    events = [
-        {"City": "Delhi", "event_timestamp": "2020-01-01T10:15:00Z", "AQI": 300, "PM2.5": 140},
-        {"City": "Delhi", "event_timestamp": "2020-01-01T10:45:00Z", "AQI": 320, "PM2.5": 160},
-        {"City": "Delhi", "event_timestamp": "2020-01-01T11:15:00Z", "AQI": 200, "PM2.5": 90}
-    ]
-    windows = compute_time_window_aggregations(events, window_size_hours=1)
-    
-    assert len(windows) == 2
-    # First window should aggregate 2 events with avg AQI = 310
-    w1 = [w for w in windows if "10:00:00" in w["window_start"]][0]
-    assert w1["event_count"] == 2
-    assert w1["avg_aqi"] == 310.0
-    assert w1["severe_air_alerts"] == 2
+def test_validate_event_rejects_non_object():
+    assert validate_event(["not", "a", "dict"])[0] is False
+
+
+def test_stamp_for_replay_keeps_observation_time_separate():
+    evt = build_event(_record(), "city_hour")
+    stamped = stamp_for_replay(evt, 7)
+    assert stamped["replay_seq"] == 7
+    assert stamped["observed_at"] == evt["observed_at"]
+    assert stamped["replayed_at_utc"].endswith("+00:00")
+    assert "replay_seq" not in evt   # original untouched

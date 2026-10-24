@@ -1,47 +1,215 @@
 {
+  "run_id": "20261024T111208Z",
   "status": "SUCCESS",
-  "started_at": "2026-10-24T10:18:07.091378Z",
+  "started_at_utc": "2026-10-24T11:12:08+00:00",
+  "log_file": "outputs/logs/etl_20261024T111208Z.log",
   "steps": {
-    "city_day": {
-      "status": "SUCCESS",
-      "source_file": "city_day.csv",
-      "initial_rows": 29531,
-      "duplicates_removed": 0,
-      "outliers_flagged": {
-        "CO": 19,
-        "AQI": 93
-      },
-      "final_rows": 29531,
-      "retained_percentage": 100.0
-    },
     "stations": {
-      "status": "SUCCESS",
       "source_file": "stations.csv",
-      "initial_rows": 230,
-      "final_rows": 230,
-      "unique_cities_represented": 127
-    },
-    "city_hour_streaming": {
-      "status": "SUCCESS",
-      "events_generated": 50000,
-      "source_file": "city_hour.csv",
-      "initial_rows": 50000,
+      "input_rows": 230,
+      "status_missing": 97,
+      "dropped_blank_id": 0,
       "duplicates_removed": 0,
-      "outliers_flagged": {
-        "CO": 1267,
-        "AQI": 2638
+      "output_rows": 230,
+      "cities": 127,
+      "outputs": [
+        "data/processed/stations.parquet"
+      ],
+      "status": "SUCCESS",
+      "seconds": 0.33
+    },
+    "city_day": {
+      "source_file": "city_day.csv",
+      "input_rows": 29531,
+      "missing_columns": [],
+      "dropped_empty_entity": 0,
+      "dropped_invalid_timestamp": 0,
+      "non_numeric_values": {},
+      "range_violations": {
+        "CO": 19
       },
-      "final_rows": 50000,
-      "retained_percentage": 100.0
+      "duplicates_removed": 0,
+      "aqi_bucket_mismatches": 0,
+      "aqi_above_cpcb_scale": 543,
+      "output_rows": 29531,
+      "missing_after_validation": {
+        "PM2.5": 4598,
+        "PM10": 11140,
+        "NO": 3582,
+        "NO2": 3585,
+        "NOx": 4185,
+        "NH3": 10328,
+        "CO": 2078,
+        "SO2": 3854,
+        "O3": 4022,
+        "Benzene": 5623,
+        "Toluene": 8041,
+        "Xylene": 18109,
+        "AQI": 4681
+      },
+      "outputs": [
+        "data/processed/city_day.parquet",
+        "data/processed/city_day_clean.csv"
+      ],
+      "quality": {
+        "core_completeness": 0.8357,
+        "aqi_coverage": 0.8415,
+        "uniqueness": 1.0,
+        "retained_pct": 100.0
+      },
+      "status": "SUCCESS",
+      "seconds": 0.39
+    },
+    "city_hour": {
+      "source_file": "city_hour.csv",
+      "input_rows": 707875,
+      "output_rows": 707875,
+      "duplicates_removed": 0,
+      "dropped_empty_entity": 0,
+      "dropped_invalid_timestamp": 0,
+      "range_violations": {
+        "CO": 1267
+      },
+      "non_numeric_values": {},
+      "aqi_bucket_mismatches": 0,
+      "aqi_above_cpcb_scale": 11135,
+      "missing_after_validation": {
+        "PM2.5": 145088,
+        "PM10": 296737,
+        "NO": 116632,
+        "NO2": 117122,
+        "NOx": 123224,
+        "NH3": 272542,
+        "CO": 87784,
+        "SO2": 130373,
+        "O3": 129208,
+        "Benzene": 163646,
+        "Toluene": 220607,
+        "Xylene": 455829,
+        "AQI": 129080
+      },
+      "missing_columns": [],
+      "outputs": [
+        "data/processed/city_hour.parquet"
+      ],
+      "quality": {
+        "core_completeness": 0.791,
+        "aqi_coverage": 0.8177,
+        "uniqueness": 1.0,
+        "retained_pct": 100.0
+      },
+      "status": "SUCCESS",
+      "seconds": 2.76
+    },
+    "station_day": {
+      "source_file": "station_day.csv",
+      "input_rows": 108035,
+      "missing_columns": [],
+      "dropped_empty_entity": 0,
+      "dropped_invalid_timestamp": 0,
+      "non_numeric_values": {},
+      "range_violations": {
+        "CO": 19
+      },
+      "duplicates_removed": 0,
+      "aqi_bucket_mismatches": 0,
+      "aqi_above_cpcb_scale": 1883,
+      "output_rows": 108035,
+      "missing_after_validation": {
+        "PM2.5": 21625,
+        "PM10": 42706,
+        "NO": 17106,
+        "NO2": 16547,
+        "NOx": 15500,
+        "NH3": 48105,
+        "CO": 13017,
+        "SO2": 25204,
+        "O3": 25568,
+        "Benzene": 31455,
+        "Toluene": 38702,
+        "Xylene": 85137,
+        "AQI": 21010
+      },
+      "rows_without_station_metadata": 0,
+      "stations": 110,
+      "outputs": [
+        "data/processed/station_day.parquet"
+      ],
+      "quality": {
+        "core_completeness": 0.7809,
+        "aqi_coverage": 0.8055,
+        "uniqueness": 1.0,
+        "retained_pct": 100.0
+      },
+      "status": "SUCCESS",
+      "seconds": 0.39
+    },
+    "station_hour": {
+      "source_file": "station_hour.csv",
+      "input_rows": 2589083,
+      "output_rows": 2589083,
+      "duplicates_removed": 0,
+      "dropped_empty_entity": 0,
+      "dropped_invalid_timestamp": 0,
+      "range_violations": {
+        "CO": 1267
+      },
+      "non_numeric_values": {},
+      "aqi_bucket_mismatches": 0,
+      "aqi_above_cpcb_scale": 43761,
+      "missing_after_validation": {
+        "PM2.5": 647689,
+        "PM10": 1119252,
+        "NO": 553711,
+        "NO2": 528973,
+        "NOx": 490808,
+        "NH3": 1236618,
+        "CO": 500569,
+        "SO2": 742737,
+        "O3": 725973,
+        "Benzene": 861579,
+        "Toluene": 1042366,
+        "Xylene": 2075104,
+        "AQI": 570190
+      },
+      "missing_columns": [],
+      "rows_without_station_metadata": 0,
+      "stations": 110,
+      "outputs": [
+        "data/processed/station_hour/year=*/part-*.parquet"
+      ],
+      "quality": {
+        "core_completeness": 0.7332,
+        "aqi_coverage": 0.7798,
+        "uniqueness": 1.0,
+        "retained_pct": 100.0
+      },
+      "status": "SUCCESS",
+      "seconds": 11.64
+    },
+    "replay_events": {
+      "events_written": 4227,
+      "events_rejected": 141,
+      "window_start_ist": "2020-06-24 00:00:00",
+      "window_end_ist": "2020-07-01 00:00:00",
+      "outputs": [
+        "data/processed/replay_events_sample.jsonl"
+      ],
+      "status": "SUCCESS",
+      "seconds": 0.15
     }
   },
-  "outputs_generated": [
-    "data\\processed\\city_day_clean.csv",
-    "data\\processed\\city_day_clean.parquet",
-    "data\\processed\\stations_clean.csv",
-    "data\\processed\\city_hour_sample_clean.csv",
-    "data\\processed\\streaming_sample_events.json"
+  "outputs": [
+    "outputs/reports/dataset_inspection_report.json",
+    "data/processed/stations.parquet",
+    "data/processed/city_day.parquet",
+    "data/processed/city_day_clean.csv",
+    "data/processed/city_hour.parquet",
+    "data/processed/station_day.parquet",
+    "data/processed/station_hour/year=*/part-*.parquet",
+    "data/processed/replay_events_sample.jsonl"
   ],
-  "completed_at": "2026-10-24T10:18:08.915600Z",
-  "duration_seconds": 1.82
+  "errors": {},
+  "completed_at_utc": "2026-10-24T11:12:30+00:00",
+  "duration_seconds": 22.55
 }

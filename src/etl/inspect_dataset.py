@@ -1,267 +1,226 @@
 """
-GeoPulse: Dataset Inspection & Profiling Script
-Inspects raw CSV files safely without memory exhaustion.
-Generates outputs/reports/dataset_inspection_report.json and .md
+GeoPulse dataset inspection.
+
+Profiles every raw CSV in full using chunked reads (bounded memory, including
+the ~210 MB station_hour.csv): exact row counts, schema, missing values per
+column, duplicate natural keys, timestamp coverage, entity counts and
+cross-file join compatibility.
+
+Writes outputs/reports/dataset_inspection_report.{json,md}.
+
+Usage:  python -m src.etl.inspect_dataset
 """
 
-import os
-import csv
+from __future__ import annotations
+
 import json
+import sys
+from datetime import datetime, timezone
 from pathlib import Path
-from datetime import datetime
+
+import numpy as np
 import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-RAW_DIR = PROJECT_ROOT / "data" / "raw"
-REPORT_DIR = PROJECT_ROOT / "outputs" / "reports"
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-REPORT_DIR.mkdir(parents=True, exist_ok=True)
+from src import config
+from src.etl.schema import ENTITY_KEYS
 
-EXPECTED_FILES = [
-    "city_day.csv",
-    "city_hour.csv",
-    "stations.csv",
-    "station_day.csv",
-    "station_hour.csv"
-]
+CHUNK_ROWS = 250_000
+COORD_CANDIDATES = {"latitude", "lat", "longitude", "lon", "lng", "long"}
 
 
-def format_bytes(size):
-    for unit in ['B', 'KB', 'MB', 'GB']:
+def format_bytes(size: float) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
         if size < 1024.0:
             return f"{size:.2f} {unit}"
         size /= 1024.0
     return f"{size:.2f} TB"
 
 
-def count_lines_fast(filepath):
-    """Count lines in file efficiently using binary buffer."""
-    count = 0
-    with open(filepath, 'rb') as f:
-        buffer = f.raw.read(1024 * 1024) if hasattr(f, 'raw') else f.read(1024 * 1024)
-        while buffer:
-            count += buffer.count(b'\n')
-            buffer = f.raw.read(1024 * 1024) if hasattr(f, 'raw') else f.read(1024 * 1024)
-    return count
+def _key_hashes(chunk: pd.DataFrame, keys) -> np.ndarray:
+    return pd.util.hash_pandas_object(chunk[list(keys)].astype("string"), index=False).to_numpy()
 
 
-def inspect_file(filename):
-    filepath = RAW_DIR / filename
-    if not filepath.exists():
-        return {
-            "file": filename,
-            "exists": False,
-            "error": "File not found"
+def inspect_file(path: Path, granularity: str | None) -> dict:
+    """Profile one CSV. Status is one of OK / MISSING / EMPTY / FAILED."""
+    info: dict = {"file": path.name, "path": config.rel(path), "granularity": granularity}
+    if not path.exists():
+        return {**info, "status": "MISSING", "error": "File not found"}
+    size = path.stat().st_size
+    info.update(size_bytes=size, size_human=format_bytes(size))
+    if size == 0:
+        return {**info, "status": "EMPTY", "error": "File has zero bytes", "rows": 0}
+
+    try:
+        rows = 0
+        missing: dict[str, int] = {}
+        numeric_min: dict[str, float] = {}
+        numeric_max: dict[str, float] = {}
+        dtypes: dict[str, str] = {}
+        hashes: list[np.ndarray] = []
+        entities: set[str] = set()
+        t_min = t_max = None
+        keys = ENTITY_KEYS.get(granularity)
+
+        reader = pd.read_csv(path, chunksize=CHUNK_ROWS, encoding="utf-8-sig", low_memory=False)
+        for chunk in reader:
+            chunk.columns = [c.strip() for c in chunk.columns]
+            if not dtypes:
+                dtypes = {c: str(t) for c, t in chunk.dtypes.items()}
+            rows += len(chunk)
+            for col, n in chunk.isna().sum().items():
+                missing[col] = missing.get(col, 0) + int(n)
+            for col in chunk.select_dtypes("number").columns:
+                s = chunk[col].dropna()
+                if s.empty:
+                    continue
+                numeric_min[col] = min(numeric_min.get(col, np.inf), float(s.min()))
+                numeric_max[col] = max(numeric_max.get(col, -np.inf), float(s.max()))
+            if keys and all(k in chunk.columns for k in keys):
+                hashes.append(_key_hashes(chunk, keys))
+                entities.update(chunk[keys[0]].dropna().astype(str).unique())
+                ts = chunk[keys[1]].dropna().astype(str)
+                if not ts.empty:
+                    t_min = min(t_min, ts.min()) if t_min else ts.min()
+                    t_max = max(t_max, ts.max()) if t_max else ts.max()
+
+        if rows == 0:
+            return {**info, "status": "EMPTY", "error": "Header only, no data rows",
+                    "rows": 0, "columns": list(dtypes)}
+
+        dup_count = None
+        if hashes:
+            all_h = np.concatenate(hashes)
+            dup_count = int(len(all_h) - len(np.unique(all_h)))
+
+        info.update(
+            status="OK",
+            rows=rows,
+            column_count=len(dtypes),
+            columns=list(dtypes),
+            dtypes=dtypes,
+            missing_counts=missing,
+            missing_pct={c: round(100.0 * n / rows, 2) for c, n in missing.items()},
+            numeric_min=numeric_min,
+            numeric_max=numeric_max,
+            natural_key=list(keys) if keys else None,
+            duplicate_keys=dup_count,
+            entity_count=len(entities) if keys else None,
+            entities=sorted(entities) if keys else None,
+            time_min=t_min,
+            time_max=t_max,
+            has_coordinates=bool(COORD_CANDIDATES & {c.lower() for c in dtypes}),
+        )
+        return info
+    except Exception as exc:  # pragma: no cover - exercised via tests with bad files
+        return {**info, "status": "FAILED", "error": f"{type(exc).__name__}: {exc}"}
+
+
+def join_compatibility(files: dict) -> dict:
+    """How well the files can be joined on their actual keys."""
+    out: dict = {}
+    stations = files.get("stations", {})
+    station_ids: set[str] = set()
+    station_cities: set[str] = set()
+    if stations.get("status") == "OK":
+        meta = pd.read_csv(config.RAW_DIR / stations["file"], encoding="utf-8-sig")
+        meta.columns = [c.strip() for c in meta.columns]
+        station_ids = set(meta["StationId"].dropna().astype(str))
+        station_cities = set(meta["City"].dropna().astype(str)) if "City" in meta else set()
+        out["stations_metadata"] = {
+            "station_ids": len(station_ids),
+            "duplicate_station_ids": int(meta["StationId"].duplicated().sum()),
+            "cities": len(station_cities),
+            "has_coordinates": stations.get("has_coordinates", False),
         }
-
-    file_size = os.path.getsize(filepath)
-    formatted_size = format_bytes(file_size)
-
-    # Fast row count
-    total_lines = count_lines_fast(filepath)
-    # subtracting 1 for header if > 0
-    total_rows = max(0, total_lines - 1) if total_lines > 0 else 0
-
-    # Read header and sample
-    # If file size is large (>50MB), read sample chunks for profiling
-    sample_size = 50000 if file_size > 50 * 1024 * 1024 else None
-    
-    if sample_size:
-        df_sample = pd.read_csv(filepath, nrows=sample_size, low_memory=False)
-        is_sample = True
-    else:
-        df_sample = pd.read_csv(filepath, low_memory=False)
-        is_sample = False
-
-    cols = list(df_sample.columns)
-    col_types = {col: str(df_sample[col].dtype) for col in cols}
-    
-    # Missing values
-    missing_counts = df_sample.isna().sum().to_dict()
-    missing_percentages = {col: round(cnt / len(df_sample) * 100, 2) for col, cnt in missing_counts.items()}
-
-    # Duplicates check (on sample or full)
-    duplicates_count = int(df_sample.duplicated().sum())
-
-    # Date column detection
-    date_col = next((c for c in cols if 'date' in c.lower() or 'datetime' in c.lower() or 'time' in c.lower()), None)
-    date_range = {"min": None, "max": None}
-    if date_col:
-        try:
-            valid_dates = pd.to_datetime(df_sample[date_col].dropna(), errors='coerce').dropna()
-            if not valid_dates.empty:
-                date_range = {
-                    "min": str(valid_dates.min()),
-                    "max": str(valid_dates.max())
-                }
-        except Exception:
-            pass
-
-    # Cities / Stations detection
-    unique_entities = {}
-    if 'City' in df_sample.columns:
-        unique_entities['cities_count'] = int(df_sample['City'].nunique(dropna=True))
-        unique_entities['sample_cities'] = df_sample['City'].dropna().unique()[:8].tolist()
-    if 'StationId' in df_sample.columns:
-        unique_entities['stations_count'] = int(df_sample['StationId'].nunique(dropna=True))
-    elif 'StationName' in df_sample.columns:
-        unique_entities['stations_count'] = int(df_sample['StationName'].nunique(dropna=True))
-
-    # Coordinates check
-    coords_info = {
-        "has_latitude": any('lat' in c.lower() for c in cols),
-        "has_longitude": any('lon' in c.lower() or 'lng' in c.lower() for c in cols),
-        "lat_col": next((c for c in cols if 'lat' in c.lower()), None),
-        "lon_col": next((c for c in cols if 'lon' in c.lower() or 'lng' in c.lower()), None)
-    }
-
-    return {
-        "file": filename,
-        "exists": True,
-        "size_bytes": file_size,
-        "formatted_size": formatted_size,
-        "total_rows": total_rows,
-        "columns_count": len(cols),
-        "columns": cols,
-        "column_types": col_types,
-        "missing_counts": missing_counts,
-        "missing_percentages": missing_percentages,
-        "duplicates_in_profile": duplicates_count,
-        "profiled_rows": len(df_sample),
-        "is_sample_profile": is_sample,
-        "date_column": date_col,
-        "date_range": date_range,
-        "entities": unique_entities,
-        "coordinates": coords_info
-    }
-
-
-def analyze_station_join(stations_file="stations.csv", measurement_file="station_day.csv"):
-    stations_path = RAW_DIR / stations_file
-    meas_path = RAW_DIR / measurement_file
-
-    if not stations_path.exists() or not meas_path.exists():
-        return {
-            "join_feasible": False,
-            "reason": "One or both files missing"
+    for name in ("station_day", "station_hour"):
+        f = files.get(name, {})
+        if f.get("status") == "OK" and station_ids:
+            obs_ids = set(f.get("entities") or [])
+            out[f"{name}_to_stations"] = {
+                "observed_station_ids": len(obs_ids),
+                "matched_in_metadata": len(obs_ids & station_ids),
+                "unmatched_ids": sorted(obs_ids - station_ids),
+                "metadata_stations_without_observations": len(station_ids - obs_ids),
+            }
+    city_day = files.get("city_day", {})
+    if city_day.get("status") == "OK" and station_cities:
+        cities = set(city_day.get("entities") or [])
+        out["city_day_to_station_cities"] = {
+            "city_day_cities": len(cities),
+            "cities_with_station_metadata": len(cities & station_cities),
+            "cities_without_station_metadata": sorted(cities - station_cities),
         }
+    return out
 
-    df_stations = pd.read_csv(stations_path, nrows=500)
-    df_meas = pd.read_csv(meas_path, nrows=5000)
 
-    station_key = 'StationId' if 'StationId' in df_stations.columns else df_stations.columns[0]
-    meas_key = 'StationId' if 'StationId' in df_meas.columns else next((c for c in df_meas.columns if 'station' in c.lower()), None)
+def write_markdown(report: dict, path: Path) -> None:
+    lines = ["# GeoPulse Dataset Inspection Report", "",
+             f"Generated: {report['generated_at_utc']} (UTC)  ",
+             f"Raw directory: `{report['raw_dir']}`", "",
+             "## Files", "",
+             "| File | Status | Size | Rows | Columns | Key | Duplicate keys | Entities | Coverage | Coordinates |",
+             "|---|---|---|---:|---:|---|---:|---:|---|---|"]
+    for f in report["files"].values():
+        key = ", ".join(f.get("natural_key") or []) or "—"
+        cov = f"{f.get('time_min', '—')} → {f.get('time_max', '—')}" if f.get("time_min") else "—"
+        lines.append(
+            f"| `{f['file']}` | {f['status']} | {f.get('size_human', '—')} | {f.get('rows', 0):,} | "
+            f"{f.get('column_count', '—')} | {key} | {f.get('duplicate_keys', '—')} | "
+            f"{f.get('entity_count', '—')} | {cov} | {'yes' if f.get('has_coordinates') else 'no'} |")
+    lines += ["", "## Missing values (% of rows)", ""]
+    for f in report["files"].values():
+        if f.get("status") != "OK":
+            continue
+        lines.append(f"### `{f['file']}`")
+        lines.append("")
+        lines.append("| Column | dtype | Missing | Missing % |")
+        lines.append("|---|---|---:|---:|")
+        for col in f["columns"]:
+            lines.append(f"| {col} | {f['dtypes'][col]} | {f['missing_counts'].get(col, 0):,} | "
+                         f"{f['missing_pct'].get(col, 0)} |")
+        lines.append("")
+    lines += ["## Join compatibility", "", "```json",
+              json.dumps(report["joins"], indent=2), "```", "",
+              "## Spatial finding", "",
+              report["spatial_finding"], ""]
+    path.write_text("\n".join(lines), encoding="utf-8")
 
-    if not meas_key:
-        return {"join_feasible": False, "reason": "No station key found in measurement file"}
 
-    st_ids = set(df_stations[station_key].dropna().astype(str))
-    meas_ids = set(df_meas[meas_key].dropna().astype(str))
-
-    overlap = st_ids.intersection(meas_ids)
-    
-    return {
-        "join_feasible": len(overlap) > 0,
-        "stations_key": station_key,
-        "measurement_key": meas_key,
-        "stations_sample_ids": len(st_ids),
-        "meas_sample_ids": len(meas_ids),
-        "overlap_count": len(overlap),
-        "sample_matching_ids": list(overlap)[:5]
+def run_inspection(verbose: bool = True) -> dict:
+    config.ensure_dirs()
+    files = {}
+    for name, fname in config.RAW_FILES.items():
+        if verbose:
+            print(f"-> inspecting {fname} ...", flush=True)
+        files[name] = inspect_file(config.RAW_DIR / fname, None if name == "stations" else name)
+    joins = join_compatibility(files)
+    has_coords = any(f.get("has_coordinates") for f in files.values())
+    spatial = ("At least one file carries coordinate columns." if has_coords else
+               "None of the raw files contains latitude/longitude columns. Station locations cannot be "
+               "mapped from this dataset alone; GeoPulse maps cities at cited GeoNames reference points "
+               "and plots stations only if a genuine data/raw/station_coordinates.csv is supplied.")
+    report = {
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "raw_dir": config.rel(config.RAW_DIR),
+        "files": files,
+        "joins": joins,
+        "spatial_finding": spatial,
     }
-
-
-def generate_inspection_report():
-    print("=" * 60)
-    print(" GeoPulse: Profiling Raw Air Quality Dataset ")
-    print("=" * 60)
-
-    results = {}
-    for filename in EXPECTED_FILES:
-        print(f"-> Inspecting {filename}...")
-        results[filename] = inspect_file(filename)
-
-    print("-> Analyzing Station Join Compatibility...")
-    join_info = analyze_station_join()
-    results["station_join_analysis"] = join_info
-
-    # Suitability for replay
-    city_hour = results.get("city_hour.csv", {})
-    station_hour = results.get("station_hour.csv", {})
-    replay_suitability = {
-        "city_hour_replayable": city_hour.get("exists", False) and city_hour.get("total_rows", 0) > 0,
-        "station_hour_replayable": station_hour.get("exists", False) and station_hour.get("total_rows", 0) > 0,
-        "recommended_streaming_source": "city_hour.csv (high density, structured, manageable memory footprint)",
-        "alternative_streaming_source": "station_hour.csv (granular station events, partitioned streaming)"
-    }
-    results["streaming_replay_suitability"] = replay_suitability
-
-    # Save JSON report
-    json_path = REPORT_DIR / "dataset_inspection_report.json"
-    with open(json_path, "w", encoding="utf-8") as f:
-        json.dump(results, f, indent=2)
-    print(f"[OK] Saved JSON report to: {json_path}")
-
-    # Save Markdown report
-    md_path = REPORT_DIR / "dataset_inspection_report.md"
-    with open(md_path, "w", encoding="utf-8") as f:
-        f.write("# GeoPulse Dataset Inspection & Quality Profiling Report\n\n")
-        f.write(f"Generated on: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n")
-        f.write("## 1. File Inventory and Sizing\n\n")
-        f.write("| File Name | Status | Size | Total Rows | Columns | Profiling Scope |\n")
-        f.write("|-----------|--------|------|------------|---------|-----------------|\n")
-        for fn in EXPECTED_FILES:
-            info = results.get(fn, {})
-            if info.get("exists"):
-                scope = f"Sample ({info.get('profiled_rows')} rows)" if info.get("is_sample_profile") else "Full Dataset"
-                f.write(f"| `{fn}` | Available | {info.get('formatted_size')} | {info.get('total_rows'):,} | {info.get('columns_count')} | {scope} |\n")
-            else:
-                f.write(f"| `{fn}` | Missing | N/A | N/A | N/A | N/A |\n")
-
-        f.write("\n## 2. Station Metadata & Spatial Coordinate Analysis\n\n")
-        st_info = results.get("stations.csv", {})
-        if st_info.get("exists"):
-            coords = st_info.get("coordinates", {})
-            f.write(f"- **Latitude column present**: `{coords.get('has_latitude')}` ({coords.get('lat_col')})\n")
-            f.write(f"- **Longitude column present**: `{coords.get('has_longitude')}` ({coords.get('lon_col')})\n")
-            f.write(f"- **Columns found**: `{', '.join(st_info.get('columns', []))}`\n")
-            f.write(f"- **Join feasibility with measurements**: `{join_info.get('join_feasible')}` (Matching key: `{join_info.get('measurement_key')}` -> `{join_info.get('stations_key')}`)\n")
-            if not coords.get('has_latitude'):
-                f.write("> [!NOTE]\n> The Kaggle `stations.csv` contains `StationId`, `StationName`, `City`, `State`, and `Status`, but lacks explicit latitude and longitude coordinates. Spatial mapping falls back gracefully to geocoded city coordinates or requires city-level spatial aggregation.\n\n")
-        else:
-            f.write("`stations.csv` is not available.\n\n")
-
-        f.write("\n## 3. Hourly Data Suitability for Streaming Replay\n\n")
-        f.write(f"- **City Hourly Dataset**: {city_hour.get('total_rows', 0):,} records available. Ideal for low-latency JSON event streaming.\n")
-        f.write(f"- **Station Hourly Dataset**: {station_hour.get('total_rows', 0):,} records available. Excellent for multi-producer high-throughput streaming.\n\n")
-
-        f.write("## 4. Column Schema and Missing Value Distribution\n\n")
-        for fn in ["city_day.csv", "city_hour.csv", "stations.csv"]:
-            info = results.get(fn, {})
-            if not info.get("exists"):
-                continue
-            f.write(f"### File: `{fn}`\n\n")
-            f.write(f"- **Date Range**: `{info.get('date_range', {}).get('min')}` to `{info.get('date_range', {}).get('max')}`\n")
-            f.write(f"- **Entity Counts**: {info.get('entities', {})}\n")
-            f.write("\n| Column Name | Type | Missing Count | Missing % |\n")
-            f.write("|-------------|------|---------------|-----------|\n")
-            for col in info.get("columns", []):
-                mc = info.get("missing_counts", {}).get(col, 0)
-                mp = info.get("missing_percentages", {}).get(col, 0.0)
-                tp = info.get("column_types", {}).get(col, "unknown")
-                f.write(f"| `{col}` | `{tp}` | {mc:,} | {mp:.2f}% |\n")
-            f.write("\n")
-
-        f.write("## 5. Potential Data Quality Issues Identified\n\n")
-        f.write("1. **High Missingness in trace pollutants**: Gases such as Xylene, Benzene, and Toluene frequently exhibit >40% missing values in raw readings.\n")
-        f.write("2. **AQI Calculation gaps**: In raw records, AQI is null when primary monitoring instruments for PM2.5/PM10 experienced outages.\n")
-        f.write("3. **Zero vs Null Distinction**: Sensor downtime is represented as NaN rather than 0; filling with zero would distort average air quality metrics.\n")
-        f.write("4. **Deduplication Key**: Composite key of `(City, Date)` or `(StationId, Datetime)` is required to eliminate duplicate re-transmissions.\n")
-
-    print(f"[OK] Saved Markdown report to: {md_path}")
-    print("=" * 60)
-    return results
+    # entity lists can be long; keep them in JSON but they are omitted from markdown
+    out_json = config.REPORTS_DIR / "dataset_inspection_report.json"
+    out_json.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+    write_markdown(report, config.REPORTS_DIR / "dataset_inspection_report.md")
+    if verbose:
+        for f in files.values():
+            print(f"   {f['file']:<18} {f['status']:<8} rows={f.get('rows', 0):>10,}  "
+                  f"dup_keys={f.get('duplicate_keys')}  coverage={f.get('time_min')} -> {f.get('time_max')}")
+        print(f"[OK] report written to {config.rel(out_json)}")
+    return report
 
 
 if __name__ == "__main__":
-    generate_inspection_report()
+    run_inspection()
