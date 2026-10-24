@@ -34,5 +34,29 @@ def ensure_topic(topic: str | None = None, bootstrap: str | None = None, partiti
         admin.close()
 
 
+def recreate_topic(topic: str | None = None, bootstrap: str | None = None, partitions: int = PARTITIONS) -> str:
+    """Delete and re-create the replay topic (used by a full streaming reset)."""
+    import time
+
+    from kafka import KafkaAdminClient
+    from kafka.errors import UnknownTopicOrPartitionError
+
+    topic = topic or config.KAFKA_TOPIC
+    admin = KafkaAdminClient(bootstrap_servers=bootstrap or config.KAFKA_BOOTSTRAP_SERVERS,
+                             request_timeout_ms=10000, client_id="geopulse-admin")
+    try:
+        try:
+            admin.delete_topics([topic])
+        except UnknownTopicOrPartitionError:
+            pass
+        for _ in range(20):                      # deletion is asynchronous
+            if topic not in admin.list_topics():
+                break
+            time.sleep(0.5)
+    finally:
+        admin.close()
+    return ensure_topic(topic, bootstrap, partitions)
+
+
 if __name__ == "__main__":
     print(f"topic '{config.KAFKA_TOPIC}': {ensure_topic()}")

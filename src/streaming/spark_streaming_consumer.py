@@ -45,6 +45,12 @@ STATUS = OUT / "consumer_status.json"
 STOP = config.RUNTIME_DIR / "consumer.stop"
 WINDOW = "1 hour"
 WATERMARK = "2 hours"
+# Spark aligns tumbling windows to UTC epoch boundaries. IST is UTC+05:30, so without an
+# offset every "hourly" window would run :30-:30 in local time. Shift by the sub-hour part
+# of the source offset so windows match IST clock hours.
+_sign = -1 if config.SOURCE_UTC_OFFSET.startswith("-") else 1
+_h, _m = (int(x) for x in config.SOURCE_UTC_OFFSET.lstrip("+-").split(":"))
+WINDOW_START_OFFSET = f"{((_sign * (_h * 60 + _m)) % 60)} minutes"
 
 state = {"valid_total": 0, "invalid_total": 0, "hbase_events": 0, "hbase_windows": 0, "windows_total": 0,
          "latest_event_time": None, "hbase_error": None, "invalid_reasons": {}, "last_active": {}}
@@ -104,6 +110,20 @@ def parse_and_validate(raw):
     return parsed.withColumn("reject_reason", reason)
 
 
+def window_aggregates(valid):
+    """1-hour tumbling event-time windows per entity (watermark applied by the caller when streaming)."""
+    from pyspark.sql import functions as F
+
+    return (valid.groupBy(F.window("event_time", WINDOW, WINDOW, WINDOW_START_OFFSET), "source_type", "entity_id")
+            .agg(F.count("*").alias("event_count"),
+                 F.round(F.avg("aqi"), 1).alias("avg_aqi"), F.max("aqi").alias("max_aqi"),
+                 F.round(F.avg("pm25"), 1).alias("avg_pm25"), F.max("pm25").alias("max_pm25"),
+                 F.round(F.avg("no2"), 1).alias("avg_no2"))
+            .select(F.col("window.start").alias("window_start"), F.col("window.end").alias("window_end"),
+                    "source_type", "entity_id", "event_count", "avg_aqi", "max_aqi",
+                    "avg_pm25", "max_pm25", "avg_no2"))
+
+
 def hbase_adapter(enabled: bool):
     if not enabled:
         return None
@@ -116,6 +136,37 @@ def hbase_adapter(enabled: bool):
     except Exception as exc:  # streaming continues; status shows the HBase error
         state["hbase_error"] = f"{type(exc).__name__}: {exc}"
         return None
+
+
+class HBaseSink:
+    """Lazily (re)connecting HBase writer: Thrift drops idle connections, so retry once on failure."""
+
+    def __init__(self, enabled: bool, reset: bool = False):
+        self.enabled = enabled
+        self.hb = hbase_adapter(enabled)
+        if self.hb is not None and reset:
+            self.hb.reset_tables()
+
+    def write(self, method: str, rows: list[dict]) -> int:
+        if not self.enabled or not rows:
+            return 0
+        for attempt in (1, 2):
+            try:
+                if self.hb is None:
+                    self.hb = hbase_adapter(True)
+                    if self.hb is None:
+                        return 0
+                n = getattr(self.hb, method)(rows)
+                state["hbase_error"] = None
+                return n
+            except Exception as exc:
+                state["hbase_error"] = f"{type(exc).__name__}: {exc} (attempt {attempt})"
+                try:
+                    self.hb.close()
+                except Exception:
+                    pass
+                self.hb = None
+        return 0
 
 
 def make_event_writer(hb):
@@ -132,14 +183,11 @@ def make_event_writer(hb):
             latest = valid.agg(F.max("observed_at")).first()[0]
             if latest and (state["latest_event_time"] is None or latest > state["latest_event_time"]):
                 state["latest_event_time"] = latest
-            if hb is not None:
-                try:
-                    rows = [r.asDict() for r in valid.select(
-                        "source_type", "entity_id", "observed_at", "city", "station_id", "aqi_category",
-                        "source_file", "source_line", "data_mode", "event_id", *MEASURE_FIELDS.values()).collect()]
-                    state["hbase_events"] += hb.put_events(rows)
-                except Exception as exc:
-                    state["hbase_error"] = f"{type(exc).__name__}: {exc}"
+            if hb.enabled:
+                rows = [r.asDict() for r in valid.select(
+                    "source_type", "entity_id", "observed_at", "city", "station_id", "aqi_category",
+                    "source_file", "source_line", "data_mode", "event_id", *MEASURE_FIELDS.values()).collect()]
+                state["hbase_events"] += hb.write("put_events", rows)
         if n_invalid:
             (invalid.select("payload", "reject_reason", "topic", "partition", "offset", "kafka_ts")
                     .write.mode("append").json(str(INVALID_DIR)))
@@ -165,17 +213,14 @@ def make_window_writer(hb):
         out.write.mode("append").parquet(str(WINDOWS_DIR))
         n = out.count()
         state["windows_total"] += n
-        if hb is not None:
-            try:
-                rows = [r.asDict() for r in out.select(
-                    "source_type", "entity_id",
-                    F.date_format("window_start", "yyyy-MM-dd'T'HH:mm:ssXXX").alias("window_start"),
-                    F.date_format("window_end", "yyyy-MM-dd'T'HH:mm:ssXXX").alias("window_end"),
-                    "event_count", "avg_aqi", "max_aqi", "avg_pm25", "max_pm25", "avg_no2",
-                    "processed_at_utc").collect()]
-                state["hbase_windows"] += hb.put_windows(rows)
-            except Exception as exc:
-                state["hbase_error"] = f"{type(exc).__name__}: {exc}"
+        if hb.enabled:
+            rows = [r.asDict() for r in out.select(
+                "source_type", "entity_id",
+                F.date_format("window_start", "yyyy-MM-dd'T'HH:mm:ssXXX").alias("window_start"),
+                F.date_format("window_end", "yyyy-MM-dd'T'HH:mm:ssXXX").alias("window_end"),
+                "event_count", "avg_aqi", "max_aqi", "avg_pm25", "max_pm25", "avg_no2",
+                "processed_at_utc").collect()]
+            state["hbase_windows"] += hb.write("put_windows", rows)
 
     return write
 
@@ -184,23 +229,31 @@ def progress(q) -> dict | None:
     p = q.lastProgress
     if not p:
         return None
+    ops = p.get("stateOperators") or []
     return {k: p.get(k) for k in ("batchId", "numInputRows", "inputRowsPerSecond", "processedRowsPerSecond",
-                                  "timestamp")} | {"watermark": (p.get("eventTime") or {}).get("watermark")}
+                                  "timestamp")} | {
+        "watermark": (p.get("eventTime") or {}).get("watermark"),
+        "rows_dropped_by_watermark": sum(o.get("numRowsDroppedByWatermark", 0) for o in ops) if ops else None,
+        "state_rows": sum(o.get("numRowsTotal", 0) for o in ops) if ops else None,
+    }
 
 
 def write_status(st: str, queries: dict, args, error: str | None = None) -> None:
     for name, q in queries.items():
         pr = progress(q)
         if pr and pr.get("numInputRows"):
+            if pr.get("batchId") != (state["last_active"].get(name) or {}).get("batchId"):
+                state["late_dropped"] = state.get("late_dropped", 0) + (pr.get("rows_dropped_by_watermark") or 0)
             state["last_active"][name] = pr
     payload = {
         "state": st, "heartbeat_utc": now_utc(), "started_at_utc": args.started,
         "engine": f"Apache Spark {args.spark_version} Structured Streaming",
         "bootstrap": args.bootstrap, "topic": args.topic, "starting_offsets": args.starting_offsets,
-        "window": WINDOW, "watermark": WATERMARK, "hbase_enabled": args.hbase,
+        "window": f"{WINDOW} (aligned to IST hours, startTime {WINDOW_START_OFFSET})", "watermark": WATERMARK, "hbase_enabled": args.hbase,
         "processed_total": state["valid_total"] + state["invalid_total"],
         "valid_total": state["valid_total"], "invalid_total": state["invalid_total"],
         "invalid_reasons": state["invalid_reasons"], "windows_emitted": state["windows_total"],
+        "late_rows_dropped_by_watermark": state.get("late_dropped", 0),
         "hbase_rows_written": {"air_quality": state["hbase_events"], "air_quality_windows": state["hbase_windows"]},
         "hbase_error": state["hbase_error"], "latest_event_time": state["latest_event_time"],
         "queries": {name: {"active": q.isActive, "progress": progress(q),
@@ -244,7 +297,7 @@ def main(argv=None) -> int:
                .option("failOnDataLoss", "false")
                .load())
         events = parse_and_validate(raw)
-        hb = hbase_adapter(args.hbase)
+        hb = HBaseSink(args.hbase, reset=args.reset)
         trigger = {"processingTime": f"{args.trigger_seconds} seconds"}
 
         queries["events"] = (events.writeStream.queryName("geopulse_events")
@@ -252,23 +305,17 @@ def main(argv=None) -> int:
                              .option("checkpointLocation", str(CHECKPOINTS / "events"))
                              .trigger(**trigger).start())
 
-        windows = (events.where(F.col("reject_reason").isNull())
+        deduped = (events.where(F.col("reject_reason").isNull())
                    .withWatermark("event_time", WATERMARK)
-                   .groupBy(F.window("event_time", WINDOW), "source_type", "entity_id")
-                   .agg(F.count("*").alias("event_count"),
-                        F.round(F.avg("aqi"), 1).alias("avg_aqi"), F.max("aqi").alias("max_aqi"),
-                        F.round(F.avg("pm25"), 1).alias("avg_pm25"), F.max("pm25").alias("max_pm25"),
-                        F.round(F.avg("no2"), 1).alias("avg_no2"))
-                   .select(F.col("window.start").alias("window_start"), F.col("window.end").alias("window_end"),
-                           "source_type", "entity_id", "event_count", "avg_aqi", "max_aqi",
-                           "avg_pm25", "max_pm25", "avg_no2"))
+                   .dropDuplicatesWithinWatermark(["event_id"]))      # re-sent replay events count once
+        windows = window_aggregates(deduped)
         queries["windows"] = (windows.writeStream.queryName("geopulse_windows").outputMode("append")
                               .foreachBatch(make_window_writer(hb))
                               .option("checkpointLocation", str(CHECKPOINTS / "windows"))
                               .trigger(**trigger).start())
 
         print(f"Structured Streaming started: topic={args.topic} bootstrap={args.bootstrap} "
-              f"window={WINDOW} watermark={WATERMARK} hbase={'on' if hb else 'off'}")
+              f"window={WINDOW} watermark={WATERMARK} hbase={'on' if hb.enabled else 'off'}")
         while all(q.isActive for q in queries.values()):
             write_status("RUNNING", queries, args)
             if STOP.exists():

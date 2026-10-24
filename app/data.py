@@ -140,3 +140,43 @@ def header_chips(extra: list[tuple[str, str]] | None = None) -> list[tuple[str, 
         chips.append(("Period", f"{rng[0]:%d %b %Y} – {rng[1]:%d %b %Y}"))
     chips.append(("Source", SOURCE_LABEL))
     return chips + (extra or [])
+
+
+# ------------------------------------------------------------------ streaming sinks
+
+def _read_sink(path: Path, columns: list[str] | None = None) -> pd.DataFrame | None:
+    """Read a Spark Parquet sink directory (many part files). None if empty/missing."""
+    if not path.exists() or not any(path.glob("*.parquet")):
+        return None
+    try:
+        return pd.read_parquet(path, columns=columns)
+    except Exception:
+        return None
+
+
+def stream_events(columns: list[str] | None = None) -> pd.DataFrame | None:
+    return _read_sink(config.STREAMING_DIR / "events", columns)
+
+
+def stream_windows() -> pd.DataFrame | None:
+    df = _read_sink(config.STREAMING_DIR / "windows")
+    if df is not None:
+        for c in ("window_start", "window_end"):
+            ts = pd.to_datetime(df[c])
+            df[c] = (ts.dt.tz_localize("UTC") if ts.dt.tz is None else ts).dt.tz_convert(config.SOURCE_TIMEZONE)
+    return df
+
+
+def stream_invalid(limit: int = 50) -> pd.DataFrame | None:
+    d = config.STREAMING_DIR / "invalid"
+    files = sorted(d.glob("*.json"), key=lambda p: p.stat().st_mtime) if d.exists() else []
+    rows = []
+    for f in reversed(files):
+        for line in f.read_text(encoding="utf-8").splitlines():
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+        if len(rows) >= limit:
+            break
+    return pd.DataFrame(rows[:limit]) if rows else None

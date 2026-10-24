@@ -4,7 +4,7 @@ FROM apache/spark:3.5.6-scala2.12-java17-python3-ubuntu
 USER root
 
 # Python libraries needed by PySpark ML (numpy) and pandas interop.
-RUN pip install --no-cache-dir "numpy<2.3" "pandas>=2.1,<2.4" "pyarrow>=15,<21" python-dotenv "happybase>=1.2"
+RUN pip install --no-cache-dir "numpy<2.3" "pandas>=2.1,<2.4" "pyarrow>=15,<21" python-dotenv "happybase>=1.2" "pytest>=8"
 
 # Bake the Kafka source/sink connector into the image so streaming jobs need no
 # runtime Maven download (versions match Spark 3.5.6 / Scala 2.12).

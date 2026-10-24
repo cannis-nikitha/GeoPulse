@@ -25,11 +25,17 @@ CONSUMER_SCRIPT = "src/streaming/spark_streaming_consumer.py"
 
 
 def start_consumer(reset: bool = False, hbase: bool = True) -> dict:
-    from src.streaming.kafka_admin import ensure_topic
+    """Start the consumer. reset=True clears sinks/checkpoints AND recreates the topic for a clean replay."""
+    from src.streaming.kafka_admin import ensure_topic, recreate_topic
 
     if jobs.container_state("geopulse-spark") != "running":
         raise RuntimeError("Spark container is not running - start it with: docker compose up -d")
-    ensure_topic()  # raises if Kafka is unreachable
+    if reset:
+        if jobs.is_running("producer"):
+            raise RuntimeError("stop the producer before a full reset")
+        recreate_topic()
+    else:
+        ensure_topic()  # raises if Kafka is unreachable
     args = [a for a, on in (("--hbase", hbase), ("--reset", reset)) if on]
     return jobs.start_process("consumer", jobs.spark_submit_cmd(CONSUMER_SCRIPT, *args))
 

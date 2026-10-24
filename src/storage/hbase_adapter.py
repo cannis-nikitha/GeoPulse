@@ -82,6 +82,14 @@ class HBaseAdapter:
                 created.append(name)
         return created
 
+    def reset_tables(self) -> list[str]:
+        """Drop and re-create GeoPulse tables (explicit streaming reset only)."""
+        existing = set(self.list_tables())
+        for name in TABLES:
+            if name in existing:
+                self.conn.delete_table(name, disable=True)
+        return self.ensure_tables()
+
     # -------------------------------------------------------------- writes
     def put_events(self, events: Iterable[dict], batch_size: int = 500) -> int:
         table = self.conn.table(OBS_TABLE)

@@ -84,12 +84,12 @@ code {{ font-size: .82em; }}
 .stPlotlyChart {{ border-radius: 6px; }}
 
 /* ---------- custom components ---------- */
-.gp-header {{ display:flex; justify-content:space-between; align-items:flex-end; gap:1.5rem;
-  padding: .2rem 0 1rem; margin-bottom: .9rem; border-bottom: 1px solid {BORDER_SOFT}; flex-wrap: wrap; }}
+.gp-header {{ padding: .2rem 0 .85rem; margin-bottom: .9rem; border-bottom: 1px solid {BORDER_SOFT}; }}
+.gp-metabar {{ display:flex; justify-content:space-between; align-items:center; gap:.6rem 1.5rem; flex-wrap:wrap; margin-top:.75rem; }}
 .gp-eyebrow {{ color:{TEAL}; font-size:.68rem; font-weight:600; letter-spacing:.12em; text-transform:uppercase; }}
 .gp-title {{ color:{TEXT}; font-size:1.55rem; font-weight:650; letter-spacing:-.02em; line-height:1.25; margin:.15rem 0 .2rem; }}
 .gp-sub {{ color:{MUTED}; font-size:.86rem; max-width: 52rem; }}
-.gp-meta {{ display:flex; gap:.45rem; flex-wrap:wrap; justify-content:flex-end; }}
+.gp-meta {{ display:flex; gap:.45rem; flex-wrap:wrap; }}
 .gp-chip {{ display:inline-flex; align-items:center; gap:.4rem; background:{PANEL}; border:1px solid {BORDER};
   border-radius:999px; padding:.22rem .65rem; font-size:.74rem; color:#C8D3E3; white-space:nowrap; }}
 .gp-chip b {{ color:{FAINT}; font-weight:600; text-transform:uppercase; font-size:.64rem; letter-spacing:.07em; }}

@@ -1,13 +1,10 @@
 {
-  "started_at_utc": "2026-10-24T11:38:29+00:00",
+  "started_at_utc": "2026-10-24T12:11:11+00:00",
   "host": "localhost:9090",
   "steps": [
     {
       "step": "ensure_tables",
-      "created": [
-        "air_quality",
-        "air_quality_windows"
-      ],
+      "created": [],
       "tables": [
         "air_quality",
         "air_quality_windows"
@@ -60,10 +57,10 @@
     }
   ],
   "row_counts": {
-    "air_quality": 3,
-    "air_quality_windows": 0
+    "air_quality": 1842,
+    "air_quality_windows": 1764
   },
   "status": "SUCCESS",
-  "completed_at_utc": "2026-10-24T11:38:37+00:00",
-  "duration_seconds": 8.04
+  "completed_at_utc": "2026-10-24T12:11:11+00:00",
+  "duration_seconds": 0.89
 }

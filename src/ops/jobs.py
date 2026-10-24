@@ -95,7 +95,7 @@ def start_process(name: str, cmd: list[str], cwd: Path | None = None) -> dict:
     log_path = config.LOGS_DIR / f"{name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
     log_fh = open(log_path, "w", encoding="utf-8")
     env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
-    proc = subprocess.Popen(cmd, cwd=cwd or config.PROJECT_ROOT, stdout=log_fh,
+    proc = subprocess.Popen(cmd, cwd=cwd or config.PROJECT_ROOT, stdin=subprocess.DEVNULL, stdout=log_fh,
                             stderr=subprocess.STDOUT, env=env, creationflags=CREATE_FLAGS)
     info = {"name": name, "pid": proc.pid, "cmd": cmd, "log": config.rel(log_path),
             "started_at_utc": _now()}

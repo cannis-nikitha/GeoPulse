@@ -23,12 +23,10 @@ def page_header(eyebrow: str, title: str, subtitle: str, chips: list[tuple[str, 
         for name, state in (services or {}).items())
     st.html(f"""
     <div class="gp-header">
-      <div>
-        <div class="gp-eyebrow">{escape(eyebrow)}</div>
-        <div class="gp-title">{escape(title)}</div>
-        <div class="gp-sub">{escape(subtitle)}</div>
-      </div>
-      <div style="display:flex;flex-direction:column;gap:.45rem;align-items:flex-end">
+      <div class="gp-eyebrow">{escape(eyebrow)}</div>
+      <div class="gp-title">{escape(title)}</div>
+      <div class="gp-sub">{escape(subtitle)}</div>
+      <div class="gp-metabar">
         <div class="gp-meta">{chip_html}</div>
         <div class="gp-meta">{svc_html}</div>
       </div>

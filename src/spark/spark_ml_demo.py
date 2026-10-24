@@ -34,11 +34,13 @@ LAGS = (1, 2, 7)
 POLLUTANT_FEATURES = ["PM2.5", "PM10", "NO2", "SO2", "CO", "O3"]
 
 
-def build_features(spark):
+def build_features(spark, source=None):
+    """Feature table; `source` defaults to the cleaned city_day Parquet (a DataFrame may be passed for tests)."""
     from pyspark.sql import Window
     from pyspark.sql import functions as F
 
-    base = (spark.read.parquet(str(config.CITY_DAY_PARQUET))
+    source = source if source is not None else spark.read.parquet(str(config.CITY_DAY_PARQUET))
+    base = (source
             .select("City", F.to_date("Date").alias("d"), "AQI",
                     *[F.col(f"`{p}`").alias(p.replace(".", "")) for p in POLLUTANT_FEATURES]))
     aqi = base.select("City", "d", "AQI")
