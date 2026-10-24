@@ -217,12 +217,13 @@ def pollution_analysis(spark, a, rec):
     rec.update(input_uri=src, input_rows=n)
     if n == 0:
         return "EMPTY_INPUT", 0, None
+    keys = ["station_id"] + (["site_name"] if "site_name" in df.columns else [])   # EPA hourly files carry no site name
     daily = (df.withColumn("day", F.to_date("observed_at_local"))
-             .groupBy("station_id", "site_name", "parameter", "day")
+             .groupBy(*keys, "parameter", "day")
              .agg(F.avg("value").alias("daily_mean"), F.count("*").alias("hours")))
     daily = daily.where(F.col("hours") >= 18)            # EPA 75 % completeness rule for a valid day
     pm = daily.where(F.col("parameter") == "pm25")
-    out_df = (pm.groupBy("station_id", "site_name")
+    out_df = (pm.groupBy(*keys)
               .agg(F.count("*").alias("valid_days"), F.round(F.avg("daily_mean"), 2).alias("mean_pm25"),
                    F.sum(F.when(F.col("daily_mean") > 35, 1).otherwise(0)).alias("days_above_epa_35"),
                    F.sum(F.when(F.col("daily_mean") > 15, 1).otherwise(0)).alias("days_above_who_15"),
