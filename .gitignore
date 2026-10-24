@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Secrets / local config
+.env
+.streamlit/secrets.toml
+
+# Data: raw Kaggle CSVs (~290 MB) and regenerable processed outputs are not versioned
+data/raw/*
+!data/raw/.gitkeep
+!data/raw/README.md
+data/processed/*
+!data/processed/.gitkeep
+
+# Runtime artifacts
+outputs/logs/
+outputs/streaming/
+outputs/runtime/
+*.log
+.ivy2/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

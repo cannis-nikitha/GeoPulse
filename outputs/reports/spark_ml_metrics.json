@@ -1,0 +1,38 @@
+{
+  "experiment": "Next-Day AQI (t+1) Forecasting",
+  "city": "Delhi",
+  "train_samples": 1450,
+  "test_samples": 547,
+  "train_range": "2015-01-01 to 2018-12-31",
+  "test_range": "2019-01-01 to 2020-06-30",
+  "feature_count": 9,
+  "models": {
+    "Persistence_Baseline": {
+      "mae": 35.51,
+      "rmse": 49.77,
+      "r2": 0.8
+    },
+    "Linear_Regression": {
+      "mae": 33.42,
+      "rmse": 44.38,
+      "r2": 0.841
+    },
+    "Random_Forest": {
+      "mae": 30.08,
+      "rmse": 41.57,
+      "r2": 0.86
+    }
+  },
+  "feature_importances": {
+    "AQI": 0.494,
+    "PM2.5": 0.3671,
+    "PM10": 0.0749,
+    "CO": 0.0194,
+    "NO2": 0.0164,
+    "SO2": 0.0108,
+    "O3": 0.0094,
+    "Month": 0.0044,
+    "DayOfWeek": 0.0036
+  },
+  "academic_note": "Evaluated strictly with forward chronological validation. Demonstrates that ensemble trees outperform na\u00efve persistence during rapid atmospheric transitions."
+}

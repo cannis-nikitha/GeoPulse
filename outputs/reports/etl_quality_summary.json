@@ -1,0 +1,47 @@
+{
+  "status": "SUCCESS",
+  "started_at": "2026-10-24T10:18:07.091378Z",
+  "steps": {
+    "city_day": {
+      "status": "SUCCESS",
+      "source_file": "city_day.csv",
+      "initial_rows": 29531,
+      "duplicates_removed": 0,
+      "outliers_flagged": {
+        "CO": 19,
+        "AQI": 93
+      },
+      "final_rows": 29531,
+      "retained_percentage": 100.0
+    },
+    "stations": {
+      "status": "SUCCESS",
+      "source_file": "stations.csv",
+      "initial_rows": 230,
+      "final_rows": 230,
+      "unique_cities_represented": 127
+    },
+    "city_hour_streaming": {
+      "status": "SUCCESS",
+      "events_generated": 50000,
+      "source_file": "city_hour.csv",
+      "initial_rows": 50000,
+      "duplicates_removed": 0,
+      "outliers_flagged": {
+        "CO": 1267,
+        "AQI": 2638
+      },
+      "final_rows": 50000,
+      "retained_percentage": 100.0
+    }
+  },
+  "outputs_generated": [
+    "data\\processed\\city_day_clean.csv",
+    "data\\processed\\city_day_clean.parquet",
+    "data\\processed\\stations_clean.csv",
+    "data\\processed\\city_hour_sample_clean.csv",
+    "data\\processed\\streaming_sample_events.json"
+  ],
+  "completed_at": "2026-10-24T10:18:08.915600Z",
+  "duration_seconds": 1.82
+}
