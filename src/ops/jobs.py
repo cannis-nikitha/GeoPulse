@@ -146,10 +146,14 @@ def container_state(container: str) -> str | None:
     return out.stdout.strip() if out.returncode == 0 else None
 
 
-def spark_submit_cmd(script: str, *args: str) -> list[str]:
+def spark_submit_cmd(script: str, *args: str, master: str = "local[*]", driver_memory: str = "3g",
+                     extra_conf: dict | None = None) -> list[str]:
+    """spark-submit inside the spark container. master: local[*] | local[N] | spark://spark-master:7077"""
+    conf = ["--conf", "spark.ui.showConsoleProgress=false"]
+    for k, v in (extra_conf or {}).items():
+        conf += ["--conf", f"{k}={v}"]
     return ["docker", "compose", "exec", "-T", config.SPARK_COMPOSE_SERVICE,
-            "spark-submit", "--master", "local[*]", "--driver-memory", "3g",
-            "--conf", "spark.ui.showConsoleProgress=false", script, *args]
+            "spark-submit", "--master", master, "--driver-memory", driver_memory, *conf, script, *args]
 
 
 def run_spark_job(job: str, *args: str, timeout: int = 1800) -> dict:
