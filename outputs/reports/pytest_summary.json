@@ -1,10 +1,10 @@
 {
-  "completed_at_utc": "2026-10-24T12:36:19+00:00",
+  "completed_at_utc": "2026-10-24T17:55:08+00:00",
   "exit_status": 0,
   "status": "SUCCESS",
-  "passed": 70,
+  "passed": 92,
   "failed": 0,
   "skipped": 0,
   "error": 0,
-  "collected": 70
+  "collected": 92
 }

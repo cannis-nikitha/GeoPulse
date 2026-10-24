@@ -3,7 +3,7 @@
 **Before the evaluation (about 5 minutes):** start Docker Desktop, then run these in PowerShell from the project root:
 
 ```powershell
-docker compose up -d            # wait ~60 s for HBase
+docker compose --profile all up -d            # wait ~60 s for HBase
 .\scripts\start_dashboard.ps1   # leave running; open http://localhost:8501
 ```
 

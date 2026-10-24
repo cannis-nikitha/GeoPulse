@@ -150,7 +150,7 @@ def check_docker_spark() -> dict:
         st = "configured"
     container = state or "not found"
     return _check("Apache Spark", st, f"container: {container}; verified runs: {run_note}",
-                  "docker compose up -d spark, then .\\scripts\\run_spark_jobs.ps1",
+                  "docker compose --profile spark up -d, then .\\scripts\\run_spark_jobs.ps1",
                   container=state, runs={k: bool(v) for k, v in ok_runs.items()})
 
 
@@ -158,7 +158,7 @@ def check_kafka(timeout_ms: int = 3000) -> dict:
     host, port = _split_bootstrap(config.KAFKA_BOOTSTRAP_SERVERS)
     if not port_open(host, port):
         return _check("Kafka broker", "unavailable", f"no listener on {host}:{port}",
-                      "Start Docker Desktop, then: docker compose up -d kafka")
+                      "Start Docker Desktop, then: docker compose --profile stream up -d")
     try:
         from kafka import KafkaAdminClient, KafkaConsumer, TopicPartition
 
@@ -220,7 +220,7 @@ def check_hbase() -> dict:
     verification = read_json(HBASE_VERIFICATION)
     if not port_open(host, port):
         return _check("HBase (Thrift)", "unavailable", f"no Thrift server on {host}:{port}",
-                      "docker compose up -d hbase (allow ~60 s to start)", verification=verification)
+                      "docker compose --profile legacy up -d (allow ~60 s to start)", verification=verification)
     try:
         import happybase
 

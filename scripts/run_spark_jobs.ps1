@@ -10,8 +10,8 @@ $selected = if ($Job -eq "all") { @("rdd", "sql", "ml") } else { @($Job) }
 
 $state = docker inspect -f "{{.State.Status}}" geopulse-spark 2>$null
 if ($state -ne "running") {
-    Write-Host "Spark container not running - starting the stack (docker compose up -d) ..."
-    docker compose up -d
+    Write-Host "Spark container not running - starting it (docker compose --profile spark up -d) ..."
+    docker compose --profile spark up -d
 }
 foreach ($j in $selected) {
     Write-Host "`n=== Spark job: $j ($($jobs[$j])) ===" -ForegroundColor Cyan

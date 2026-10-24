@@ -205,7 +205,7 @@ Individual commands:
 
 ```powershell
 python -m pip install -r requirements.txt
-docker compose up -d --build                 # kafka, hbase, spark (wait about 60 s for HBase)
+docker compose --profile all up -d --build                 # kafka, hbase, spark (wait about 60 s for HBase)
 python run_etl.py                            # ETL + inspection report
 .\scripts\run_spark_jobs.ps1                 # rdd, sql and ml (or: .\scripts\run_spark_jobs.ps1 ml)
 python -m src.storage.hbase_verify           # HBase put/get/scan verification

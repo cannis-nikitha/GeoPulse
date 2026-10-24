@@ -92,10 +92,10 @@ with b, st.container(border=True):
 
 if not kafka_ok:
     note(f"<b>Kafka is not reachable.</b> {checks['Kafka broker']['detail']}. Start Docker Desktop (WSL2 backend), "
-         "then run <code>docker compose up -d</code> in the project folder and refresh. The rest of the "
+         "then run <code>docker compose --profile all up -d</code> in the project folder and refresh. The rest of the "
          "dashboard works without Kafka.", "warn")
 if spark_container != "running":
-    note("<b>Spark container is not running.</b> Run <code>docker compose up -d spark</code>.", "warn")
+    note("<b>Spark container is not running.</b> Run <code>docker compose --profile spark up -d</code>.", "warn")
 
 live = jobs.is_running("consumer") or jobs.is_running("producer")
 

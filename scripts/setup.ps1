@@ -7,7 +7,7 @@ Write-Host "[1/5] Installing Python dependencies" -ForegroundColor Cyan
 python -m pip install -r requirements.txt
 
 Write-Host "[2/5] Building and starting Kafka, HBase and the Spark runtime (first build ~5 min)" -ForegroundColor Cyan
-docker compose up -d --build
+docker compose --profile all up -d --build
 
 Write-Host "[3/5] Running the ETL pipeline" -ForegroundColor Cyan
 python run_etl.py

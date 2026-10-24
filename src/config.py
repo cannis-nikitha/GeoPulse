@@ -83,10 +83,70 @@ BASEMAP_STYLE = _env(
 )
 
 
+# ================================================================ smart-city backend
+CONFIG_DIR = PROJECT_ROOT / "config"
+DATASETS_FILE = CONFIG_DIR / "datasets.yaml"
+ALERT_RULES_FILE = CONFIG_DIR / "alert_rules.yaml"
+
+# Local data lake mirror (raw / clean / rejected / review / curated zones). The same
+# layout is uploaded to MinIO (S3) when the `core` services are running.
+LAKE_DIR = DATA_DIR / "lake"
+LAKE_ZONES = ("raw", "clean", "rejected", "review", "curated")
+MODELS_DIR = OUTPUTS_DIR / "models"
+BENCHMARKS_DIR = OUTPUTS_DIR / "benchmarks"
+
+# City under analysis (real public data for New York City)
+CITY_NAME = _env("CITY_NAME", "New York City")
+CITY_TIMEZONE = _env("CITY_TIMEZONE", "America/New_York")
+# lon_min, lat_min, lon_max, lat_max - generous NYC envelope used for coordinate validation
+CITY_BBOX = tuple(float(x) for x in _env("CITY_BBOX", "-74.27,40.48,-73.68,40.93").split(","))
+SPATIAL_SRID = 4326
+
+# PostgreSQL / PostGIS
+POSTGRES_HOST = _env("POSTGRES_HOST", "localhost")
+POSTGRES_PORT = int(_env("POSTGRES_PORT", "5432"))
+POSTGRES_DB = _env("POSTGRES_DB", "geopulse")
+POSTGRES_USER = _env("POSTGRES_USER", "geopulse")
+POSTGRES_PASSWORD = _env("POSTGRES_PASSWORD", "geopulse_dev")   # local dev default; override in .env
+POSTGRES_STATEMENT_TIMEOUT_MS = int(_env("POSTGRES_STATEMENT_TIMEOUT_MS", "30000"))
+
+
+def postgres_dsn(host: str | None = None) -> str:
+    return (f"host={host or POSTGRES_HOST} port={POSTGRES_PORT} dbname={POSTGRES_DB} "
+            f"user={POSTGRES_USER} password={POSTGRES_PASSWORD} connect_timeout=5 "
+            f"application_name=geopulse")
+
+
+# MinIO (S3-compatible object storage)
+S3_ENDPOINT = _env("S3_ENDPOINT", "http://localhost:9000")
+S3_ACCESS_KEY = _env("S3_ACCESS_KEY", "geopulse")
+S3_SECRET_KEY = _env("S3_SECRET_KEY", "geopulse_dev_secret")      # local dev default; override in .env
+S3_BUCKET = _env("S3_BUCKET", "geopulse-lake")
+S3_REGION = _env("S3_REGION", "us-east-1")
+
+# Streaming topics for the smart-city simulator
+CITY_TOPICS = {
+    "incident": _env("TOPIC_INCIDENTS", "city-incidents"),
+    "pollution": _env("TOPIC_POLLUTION", "city-pollution"),
+    "weather": _env("TOPIC_WEATHER", "city-weather"),
+}
+
+# Optional services
+OSRM_URL = _env("OSRM_URL", "http://localhost:5000")
+ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
+ASK_LLM_MODEL = _env("ASK_LLM_MODEL", "claude-haiku-5-5")
+
+# API limits
+API_MAX_LIMIT = int(_env("API_MAX_LIMIT", "1000"))
+API_DEFAULT_LIMIT = int(_env("API_DEFAULT_LIMIT", "100"))
+
+
 def ensure_dirs() -> None:
     for d in (RAW_DIR, PROCESSED_DIR, REFERENCE_DIR, REPORTS_DIR, TABLES_DIR,
-              FIGURES_DIR, LOGS_DIR, STREAMING_DIR, RUNTIME_DIR):
+              FIGURES_DIR, LOGS_DIR, STREAMING_DIR, RUNTIME_DIR, MODELS_DIR, BENCHMARKS_DIR):
         d.mkdir(parents=True, exist_ok=True)
+    for zone in LAKE_ZONES:
+        (LAKE_DIR / zone).mkdir(parents=True, exist_ok=True)
 
 
 def rel(path: Path) -> str:

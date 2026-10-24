@@ -1,0 +1,182 @@
+# GeoPulse smart-city dataset registry.
+# Every dataset declares where it comes from, its licence, whether it is REAL or SIMULATED,
+# how it is fetched (connector + params) and the schema the ETL validates against.
+# Ingestion:  python -m src.ingestion.run --dataset <name> | --all [--force]
+
+city: New York City
+period: {start: "2019-01-01", end: "2023-12-31"}
+
+datasets:
+  nyc_collisions:
+    title: NYPD Motor Vehicle Collisions - Crashes
+    category: incident
+    data_origin: REAL
+    publisher: City of New York (NYC Open Data)
+    license: NYC Open Data Terms of Use (public domain-style open data)
+    source_url: https://data.cityofnewyork.us/Public-Safety/Motor-Vehicle-Collisions-Crashes/h9gi-nx95
+    connector: socrata_csv
+    params:
+      domain: data.cityofnewyork.us
+      dataset_id: h9gi-nx95
+      select: >-
+        collision_id,crash_date,crash_time,borough,zip_code,latitude,longitude,on_street_name,
+        number_of_persons_injured,number_of_persons_killed,number_of_pedestrians_injured,
+        number_of_pedestrians_killed,number_of_cyclist_injured,number_of_cyclist_killed,
+        number_of_motorist_injured,number_of_motorist_killed,contributing_factor_vehicle_1,vehicle_type_code1
+      date_field: crash_date
+      order: collision_id
+      page_size: 50000
+      partition_by: year
+
+  nyc_traffic_speeds_link_daily:
+    title: NYC DOT Traffic Speeds (aggregated per link per day at source)
+    category: congestion
+    data_origin: REAL
+    publisher: NYC Department of Transportation (NYC Open Data)
+    license: NYC Open Data Terms of Use
+    source_url: https://data.cityofnewyork.us/Transportation/DOT-Traffic-Speeds-NBE/i4gi-tjb9
+    note: >-
+      The raw feed holds hundreds of millions of 5-minute readings, so it is aggregated by the
+      Socrata API (SoQL GROUP BY). Readings with speed <= 0 or > 100 mph are excluded at source
+      and counted separately (n_invalid).
+    connector: socrata_aggregate
+    params:
+      domain: data.cityofnewyork.us
+      dataset_id: i4gi-tjb9
+      select: >-
+        link_id, borough, date_trunc_ymd(data_as_of) as day,
+        avg(case(speed::number > 0 and speed::number <= 100, speed::number)) as avg_speed_mph,
+        min(case(speed::number > 0 and speed::number <= 100, speed::number)) as min_speed_mph,
+        sum(case(speed::number > 0 and speed::number <= 100, 1, true, 0)) as n_valid,
+        sum(case(speed::number <= 0 or speed::number > 100, 1, true, 0)) as n_invalid
+      group: link_id, borough, day
+      date_field: data_as_of
+      partition_by: month
+
+  nyc_traffic_speeds_borough_hourly:
+    title: NYC DOT Traffic Speeds (aggregated per borough per hour at source)
+    category: congestion
+    data_origin: REAL
+    publisher: NYC Department of Transportation (NYC Open Data)
+    license: NYC Open Data Terms of Use
+    source_url: https://data.cityofnewyork.us/Transportation/DOT-Traffic-Speeds-NBE/i4gi-tjb9
+    connector: socrata_aggregate
+    params:
+      domain: data.cityofnewyork.us
+      dataset_id: i4gi-tjb9
+      select: >-
+        borough, date_trunc_ymd(data_as_of) as day, date_extract_hh(data_as_of) as hour,
+        avg(case(speed::number > 0 and speed::number <= 100, speed::number)) as avg_speed_mph,
+        sum(case(speed::number > 0 and speed::number <= 100, 1, true, 0)) as n_valid
+      group: borough, day, hour
+      date_field: data_as_of
+      partition_by: month
+
+  nyc_traffic_links:
+    title: NYC DOT traffic speed sensor links (geometry)
+    category: road
+    data_origin: REAL
+    publisher: NYC Department of Transportation (NYC Open Data)
+    license: NYC Open Data Terms of Use
+    source_url: https://data.cityofnewyork.us/Transportation/DOT-Traffic-Speeds-NBE/i4gi-tjb9
+    connector: socrata_aggregate
+    params:
+      domain: data.cityofnewyork.us
+      dataset_id: i4gi-tjb9
+      select: link_id, link_name, borough, link_points, count(*) as n
+      group: link_id, link_name, borough, link_points
+      where: "data_as_of between '2023-01-01T00:00:00' and '2023-12-31T23:59:59'"
+
+  open_meteo_hourly:
+    title: Open-Meteo historical weather (ERA5-based reanalysis), hourly
+    category: weather
+    data_origin: REAL
+    publisher: Open-Meteo.com
+    license: CC BY 4.0 (attribution Open-Meteo.com)
+    source_url: https://open-meteo.com/en/docs/historical-weather-api
+    connector: open_meteo
+    params:
+      url: https://archive-api.open-meteo.com/v1/archive
+      hourly: temperature_2m,relative_humidity_2m,precipitation,rain,snowfall,wind_speed_10m,weather_code
+      timezone: America/New_York
+      # one grid point per borough (representative interior points)
+      points:
+        Manhattan: [40.7831, -73.9712]
+        Brooklyn: [40.6782, -73.9442]
+        Queens: [40.7282, -73.7949]
+        Bronx: [40.8448, -73.8648]
+        Staten Island: [40.5795, -74.1502]
+
+  epa_aqs_hourly:
+    title: US EPA AQS pre-generated hourly data (PM2.5 FRM/FEM 88101, NO2 42602)
+    category: air_quality
+    data_origin: REAL
+    publisher: US Environmental Protection Agency
+    license: US Government work (public domain)
+    source_url: https://aqs.epa.gov/aqsweb/airdata/download_files.html
+    connector: epa_aqs_zip
+    params:
+      url_template: https://aqs.epa.gov/aqsweb/airdata/hourly_{param}_{year}.zip
+      parameters: ["88101", "42602"]
+      state_code: "36"
+      county_codes: ["005", "047", "061", "081", "085"]   # Bronx, Kings, New York, Queens, Richmond
+
+  nys_health_facilities:
+    title: NYS DOH Health Facility General Information (NYC counties)
+    category: facility
+    data_origin: REAL
+    publisher: New York State Department of Health
+    license: NY Open Data terms
+    source_url: https://health.data.ny.gov/Health/Health-Facility-General-Information/vn5v-hh5r
+    connector: socrata_json
+    params:
+      domain: health.data.ny.gov
+      dataset_id: vn5v-hh5r
+      select: fac_id,facility_name,description,fac_desc_short,address1,city,fac_zip,fac_phone,county,ownership_type,operator_name,latitude,longitude
+      where: "county in('New York','Kings','Queens','Bronx','Richmond') and description in('Hospital','Diagnostic and Treatment Center','Hospital Extension Clinic')"
+      order: fac_id
+      page_size: 5000
+
+  fdny_firehouses:
+    title: FDNY Firehouse Listing
+    category: facility
+    data_origin: REAL
+    publisher: Fire Department of the City of New York (NYC Open Data)
+    license: NYC Open Data Terms of Use
+    source_url: https://data.cityofnewyork.us/Public-Safety/FDNY-Firehouse-Listing/hc8x-tcnd
+    connector: socrata_json
+    params:
+      domain: data.cityofnewyork.us
+      dataset_id: hc8x-tcnd
+      order: facilityname
+      page_size: 5000
+
+  nyc_boroughs:
+    title: Borough Boundaries
+    category: boundary
+    data_origin: REAL
+    publisher: NYC Department of City Planning (NYC Open Data)
+    license: NYC Open Data Terms of Use
+    source_url: https://data.cityofnewyork.us/City-Government/Borough-Boundaries/gthc-hcne
+    connector: socrata_geojson
+    params: {domain: data.cityofnewyork.us, dataset_id: gthc-hcne}
+
+  nyc_nta_2020:
+    title: 2020 Neighborhood Tabulation Areas (NTAs)
+    category: boundary
+    data_origin: REAL
+    publisher: NYC Department of City Planning (NYC Open Data)
+    license: NYC Open Data Terms of Use
+    source_url: https://data.cityofnewyork.us/City-Government/2020-Neighborhood-Tabulation-Areas-NTAs-/9nt8-h7nd
+    connector: socrata_geojson
+    params: {domain: data.cityofnewyork.us, dataset_id: 9nt8-h7nd}
+
+  simulated_city_events:
+    title: Simulated incidents, pollution and weather events (tests and streaming demos only)
+    category: simulated
+    data_origin: SIMULATED
+    publisher: GeoPulse sample-data generator (src/ingestion/generator.py)
+    license: n/a
+    source_url: local
+    connector: generator
+    params: {n_incidents: 5000, n_stations: 12, days: 14, seed: 42}

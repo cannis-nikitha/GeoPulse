@@ -34,3 +34,10 @@ Thumbs.db
 # Local credentials - never commit
 token
 docs/pdf/reference.html
+
+# Smart-city data lake, job records, models and routing graphs (regenerable)
+data/lake/
+data/osrm/
+outputs/jobs/
+outputs/models/
+outputs/benchmarks/*.parquet

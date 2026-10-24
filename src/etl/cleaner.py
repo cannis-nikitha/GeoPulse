@@ -63,11 +63,12 @@ def coerce_numeric(df: pd.DataFrame, columns) -> tuple[pd.DataFrame, dict[str, i
     return df, non_numeric
 
 
-def validate_and_filter_ranges(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
-    """Null out values outside VALID_RANGES. Returns the cleaned frame and per-column counts."""
+def validate_and_filter_ranges(df: pd.DataFrame, ranges: dict[str, tuple[float, float]] | None = None
+                               ) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Null out values outside `ranges` (default: CPCB VALID_RANGES). Returns the frame and per-column counts."""
     df = df.copy()
     violations: dict[str, int] = {}
-    for col, (lo, hi) in VALID_RANGES.items():
+    for col, (lo, hi) in (ranges or VALID_RANGES).items():
         if col not in df.columns:
             continue
         values = pd.to_numeric(df[col], errors="coerce").astype("float64")

@@ -3,7 +3,7 @@ GeoPulse HBase verification: create tables, write a REAL observation from the
 cleaned dataset, read it back by key, prefix-scan newest-first, and record the
 outcome in outputs/reports/hbase_verification.json.
 
-Usage:  python -m src.storage.hbase_verify          (HBase must be running: docker compose up -d hbase)
+Usage:  python -m src.storage.hbase_verify          (HBase must be running: docker compose --profile legacy up -d)
 
 Equivalent manual check in the HBase shell:
     docker compose exec hbase hbase shell

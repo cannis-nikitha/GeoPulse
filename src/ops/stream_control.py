@@ -29,7 +29,7 @@ def start_consumer(reset: bool = False, hbase: bool = True) -> dict:
     from src.streaming.kafka_admin import ensure_topic, recreate_topic
 
     if jobs.container_state("geopulse-spark") != "running":
-        raise RuntimeError("Spark container is not running - start it with: docker compose up -d")
+        raise RuntimeError("Spark container is not running - start it with: docker compose --profile spark up -d")
     if reset:
         if jobs.is_running("producer"):
             raise RuntimeError("stop the producer before a full reset")

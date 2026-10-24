@@ -7,7 +7,7 @@ param([string]$City = "", [string]$Start = "2020-06-01", [string]$End = "2020-06
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
-docker compose up -d | Out-Null
+docker compose --profile stream --profile legacy --profile spark up -d | Out-Null
 $consumerArgs = @("start-consumer")
 if ($Reset) { $consumerArgs += "--reset" }
 python -m src.ops.stream_control @consumerArgs
