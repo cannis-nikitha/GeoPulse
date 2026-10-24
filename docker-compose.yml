@@ -164,7 +164,7 @@ services:
 
   # ---- Optional road routing. Build the graph first: .\scripts\build_osrm.ps1
   osrm:
-    image: osrm/osrm-backend:v5.27.1
+    image: ghcr.io/project-osrm/osrm-backend:v5.27.1
     container_name: geopulse-osrm
     profiles: ["routing"]
     command: ["osrm-routed", "--algorithm", "mld", "/data/nyc.osrm"]
