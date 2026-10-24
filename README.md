@@ -8,6 +8,34 @@ eight-page environmental intelligence dashboard.
 > streaming architecture; it does not make them live measurements. The UI labels observation time, replay
 > time and app run time separately.
 
+## Two modules in this repository
+
+| Module | Data | Interface | Documentation |
+|---|---|---|---|
+| **Air-quality intelligence** (sections 1–15 below) | CPCB India, 2015–2020 | Streamlit dashboard | this README |
+| **Smart-city backend** | Real NYC collisions, traffic speeds, weather, EPA air quality, facilities and boundaries, 2019–2023 | FastAPI (OpenAPI at `/docs`) | **[docs/SMART_CITY.md](docs/SMART_CITY.md)** |
+
+The smart-city backend adds the following pieces, each with a purpose:
+- **Multi-source ingestion and an ETL** with accepted, rejected and review zones.
+- **PostgreSQL/PostGIS** for spatial queries.
+- **A MinIO S3 data lake.**
+- **Spark batch jobs** and a pandas-vs-Spark benchmark.
+- **Kafka with Spark Structured Streaming** and deduplicated alerts.
+- **Correlation and trend analysis.**
+- **An experimental incident-risk model.**
+- **OSRM road routing** to hospitals.
+- **Natural-language queries** over approved analyses.
+
+Quick start (Windows PowerShell, from this folder):
+
+```powershell
+py -3.11 -m venv .venv; .\.venv\Scripts\Activate.ps1; python -m pip install -r requirements.txt
+docker compose --profile core up -d            # PostGIS + MinIO (other profiles: spark, stream, cluster, routing, legacy)
+.\scripts\city_pipeline.ps1                    # ingest -> ETL -> PostGIS -> views -> baselines -> data lake
+.\scripts\start_api.ps1                        # http://localhost:8000/docs
+python -m pytest                               # tests
+```
+
 ---
 
 ## 1. Problem and objectives

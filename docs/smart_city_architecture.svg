@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 760" width="1280" height="760" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#60A5FA"/></marker>
+    <marker id="v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#A78BFA"/></marker>
+    <marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#F59E0B"/></marker>
+    <style>
+      .box{fill:#111B2D;stroke:#263349;stroke-width:1.2}
+      .t{fill:#E6EDF7;font-size:14px;font-weight:600}
+      .s{fill:#8796AD;font-size:11.5px}
+      .h{fill:#36D6C5;font-size:11px;font-weight:700;letter-spacing:1.6px}
+      .f{fill:none;stroke:#60A5FA;stroke-width:1.6}
+      .fv{fill:none;stroke:#A78BFA;stroke-width:1.6;stroke-dasharray:5 4}
+      .fo{fill:none;stroke:#F59E0B;stroke-width:1.6}
+    </style>
+  </defs>
+  <rect width="1280" height="760" fill="#0B1120"/>
+  <text x="40" y="44" fill="#FFFFFF" font-size="22" font-weight="700">GeoPulse smart-city backend - architecture and data flow</text>
+  <text x="40" y="66" class="s">Real NYC public data (2019-2023). Simulated events only for tests/streaming demos, always labelled data_origin = SIMULATED.</text>
+
+  <!-- column headers -->
+  <text x="40" y="104" class="h">SOURCES</text><text x="300" y="104" class="h">INGEST + ETL</text>
+  <text x="560" y="104" class="h">STORAGE</text><text x="820" y="104" class="h">PROCESSING</text><text x="1080" y="104" class="h">SERVING</text>
+
+  <!-- sources -->
+  <g><rect class="box" x="40" y="118" width="220" height="62" rx="8"/><text class="t" x="56" y="144">NYPD collisions</text><text class="s" x="56" y="164">635k crashes, NYC Open Data</text></g>
+  <g><rect class="box" x="40" y="192" width="220" height="62" rx="8"/><text class="t" x="56" y="218">NYC DOT traffic speeds</text><text class="s" x="56" y="238">aggregated at source (SoQL)</text></g>
+  <g><rect class="box" x="40" y="266" width="220" height="62" rx="8"/><text class="t" x="56" y="292">Open-Meteo weather</text><text class="s" x="56" y="312">hourly, 5 borough points</text></g>
+  <g><rect class="box" x="40" y="340" width="220" height="62" rx="8"/><text class="t" x="56" y="366">US EPA AQS</text><text class="s" x="56" y="386">hourly PM2.5 and NO2</text></g>
+  <g><rect class="box" x="40" y="414" width="220" height="62" rx="8"/><text class="t" x="56" y="440">NYS DOH / FDNY / DCP</text><text class="s" x="56" y="460">facilities, borough + NTA polygons</text></g>
+  <g><rect class="box" x="40" y="520" width="220" height="62" rx="8" stroke="#F59E0B"/><text class="t" x="56" y="546">Replay / simulator</text><text class="s" x="56" y="566">historical replay or SIMULATED</text></g>
+
+  <!-- ingest + etl -->
+  <g><rect class="box" x="300" y="150" width="220" height="86" rx="8"/><text class="t" x="316" y="176">Ingestion connectors</text><text class="s" x="316" y="196">Socrata, HTTP, zip, GeoJSON</text><text class="s" x="316" y="214">retries, SHA-256 manifests</text><text class="s" x="316" y="230">batch tracking (idempotent)</text></g>
+  <g><rect class="box" x="300" y="268" width="220" height="104" rx="8"/><text class="t" x="316" y="294">ETL (cleaner.py based)</text><text class="s" x="316" y="314">schema, coords, DST, units</text><text class="s" x="316" y="332">dedupe, provenance</text><text class="s" x="316" y="350">accepted / rejected / review</text><text class="s" x="316" y="366">incremental by raw checksum</text></g>
+  <g><rect class="box" x="300" y="520" width="220" height="62" rx="8" stroke="#F59E0B"/><text class="t" x="316" y="546">Apache Kafka</text><text class="s" x="316" y="566">city-incidents / pollution / weather</text></g>
+
+  <!-- storage -->
+  <g><rect class="box" x="560" y="130" width="220" height="104" rx="8"/><text class="t" x="576" y="156">MinIO data lake (S3)</text><text class="s" x="576" y="176">raw / clean / rejected / review</text><text class="s" x="576" y="194">curated (Spark output)</text><text class="s" x="576" y="212">versioned bucket + manifests</text></g>
+  <g><rect class="box" x="560" y="268" width="220" height="134" rx="8"/><text class="t" x="576" y="294">PostgreSQL 16 + PostGIS</text><text class="s" x="576" y="314">EPSG:4326, GiST + geography</text><text class="s" x="576" y="332">NTA spatial joins, KNN</text><text class="s" x="576" y="350">materialised analytic views</text><text class="s" x="576" y="368">jobs, alerts, models, logs</text><text class="s" x="576" y="386">quality (rejected/review)</text></g>
+  <g><rect class="box" x="560" y="430" width="220" height="62" rx="8"/><text class="t" x="576" y="456">OSRM (optional)</text><text class="s" x="576" y="476">OpenStreetMap road graph</text></g>
+
+  <!-- processing -->
+  <g><rect class="box" x="820" y="130" width="220" height="104" rx="8"/><text class="t" x="836" y="156">Apache Spark 3.5 batch</text><text class="s" x="836" y="176">JDBC export, aggregation</text><text class="s" x="836" y="194">hotspots (salting), pollution</text><text class="s" x="836" y="212">borough-week panel</text></g>
+  <g><rect class="box" x="820" y="250" width="220" height="62" rx="8"/><text class="t" x="836" y="276">Benchmarks</text><text class="s" x="836" y="296">pandas vs Spark local/standalone</text></g>
+  <g><rect class="box" x="820" y="328" width="220" height="80" rx="8"/><text class="t" x="836" y="354">Analytics + ML</text><text class="s" x="836" y="374">correlation, trends</text><text class="s" x="836" y="392">NTA-day risk model (backtest)</text></g>
+  <g><rect class="box" x="820" y="520" width="220" height="80" rx="8" stroke="#F59E0B"/><text class="t" x="836" y="546">Structured Streaming</text><text class="s" x="836" y="566">validation, watermark, dedupe</text><text class="s" x="836" y="584">windows + alert rules</text></g>
+
+  <!-- serving -->
+  <g><rect class="box" x="1080" y="250" width="170" height="200" rx="8" stroke="#36D6C5"/><text class="t" x="1096" y="276">FastAPI /api/v1</text>
+    <text class="s" x="1096" y="298">incidents, areas</text><text class="s" x="1096" y="316">pollution, weather</text><text class="s" x="1096" y="334">analytics, trends</text><text class="s" x="1096" y="352">spark jobs, benchmarks</text><text class="s" x="1096" y="370">stream, alerts</text><text class="s" x="1096" y="388">predictions</text><text class="s" x="1096" y="406">facilities, routing</text><text class="s" x="1096" y="424">ask (NL queries)</text><text class="s" x="1096" y="442">health, OpenAPI /docs</text></g>
+  <g><rect class="box" x="1080" y="490" width="170" height="62" rx="8"/><text class="t" x="1096" y="516">Clients</text><text class="s" x="1096" y="536">any frontend, curl, notebooks</text></g>
+
+  <!-- flows -->
+  <path class="f" d="M260,149 L280,149 L280,190 L298,190" marker-end="url(#a)"/>
+  <path class="f" d="M260,223 L280,223 L280,200 L298,200" marker-end="url(#a)"/>
+  <path class="f" d="M260,297 L282,297 L282,210 L298,210" marker-end="url(#a)"/>
+  <path class="f" d="M260,371 L284,371 L284,220 L298,220" marker-end="url(#a)"/>
+  <path class="f" d="M260,445 L286,445 L286,228 L298,228" marker-end="url(#a)"/>
+  <path class="f" d="M520,190 L558,180" marker-end="url(#a)"/>
+  <path class="f" d="M640,234 L640,250 L410,250 L410,266" marker-end="url(#a)"/>
+  <path class="f" d="M520,310 L558,320" marker-end="url(#a)"/>
+  <path class="f" d="M520,295 L540,295 L540,215 L558,215" marker-end="url(#a)"/>
+  <path class="f" d="M780,180 L818,180" marker-end="url(#a)"/>
+  <path class="fv" d="M780,300 L800,300 L800,200 L818,200" marker-end="url(#v)"/>
+  <path class="fv" d="M1040,190 L1060,190 L1060,140 L770,140" marker-end="url(#v)"/>
+  <path class="f" d="M780,345 L818,360" marker-end="url(#a)"/>
+  <path class="f" d="M1040,280 L1078,300" marker-end="url(#a)"/>
+  <path class="f" d="M1040,368 L1078,368" marker-end="url(#a)"/>
+  <path class="f" d="M780,380 L800,380 L800,420 L1078,420" marker-end="url(#a)"/>
+  <path class="f" d="M780,460 L1078,436" marker-end="url(#a)"/>
+  <path class="f" d="M1165,450 L1165,488" marker-end="url(#a)"/>
+  <path class="fo" d="M260,551 L298,551" marker-end="url(#o)"/>
+  <path class="fo" d="M520,551 L818,551" marker-end="url(#o)"/>
+  <path class="fo" d="M930,520 L930,500 L690,500 L690,404" marker-end="url(#o)"/>
+  <path class="fv" d="M558,390 L540,390 L540,606 L150,606 L150,586" marker-end="url(#v)"/>
+
+  <!-- legend -->
+  <g transform="translate(40,640)">
+    <rect x="0" y="0" width="1210" height="86" rx="8" fill="#0E1626" stroke="#1C2638"/>
+    <line x1="20" y1="28" x2="60" y2="28" class="f"/><text x="70" y="32" class="s">batch data flow</text>
+    <line x1="210" y1="28" x2="250" y2="28" class="fv"/><text x="260" y="32" class="s">reads / exports (JDBC, s3a, replay from PostGIS)</text>
+    <line x1="560" y1="28" x2="600" y2="28" class="fo"/><text x="610" y="32" class="s">streaming path (Kafka -> Spark -> events + alerts)</text>
+    <text x="20" y="62" class="s">Compose profiles: core = PostGIS + MinIO | spark | stream = Kafka | cluster = Spark master + 2 workers | routing = OSRM | legacy = HBase (air-quality module).</text>
+    <text x="20" y="78" class="s">Basic ETL needs no services; every component reports its real status at /health/dependencies.</text>
+  </g>
+</svg>
