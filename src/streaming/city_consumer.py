@@ -41,7 +41,7 @@ STATUS = config.STREAMING_DIR / "city_consumer_status.json"
 STOP = config.RUNTIME_DIR / "city_consumer.stop"
 RULES = yaml.safe_load(config.ALERT_RULES_FILE.read_text(encoding="utf-8"))
 state = {"valid": 0, "invalid": 0, "stored_new": 0, "duplicates_ignored": 0, "alerts_new": 0,
-         "alerts_by_rule": {}, "max_event_time": None, "batches": 0, "errors": []}
+         "alerts_by_rule": {}, "max_event_time": None, "max_event_time_by_mode": {}, "batches": 0, "errors": []}
 last_seen: dict[str, dict] = {}
 
 
@@ -154,16 +154,19 @@ def stale_rules(conn, rows: list[dict]) -> list[dict]:
             if prev is None or r["ts"] > prev["t"]:
                 last_seen[r["entity_id"]] = {"t": r["ts"], "type": r["event_type"], "stale": False,
                                              "mode": r["data_mode"], "origin": r["data_origin"]}
-    if not rule["enabled"] or state["max_event_time"] is None:
+    if not rule["enabled"] or not state["max_event_time_by_mode"]:
         return []
     horizon = timedelta(minutes=rule["stale_after_minutes"])
     out = []
     for sid, s in last_seen.items():
-        if not s["stale"] and state["max_event_time"] - s["t"] > horizon:
+        # compare only within the same data mode: simulated event time must never make a
+        # replayed (real) sensor look stale, and vice versa
+        clock = state["max_event_time_by_mode"].get(s["mode"])
+        if clock is not None and not s["stale"] and clock - s["t"] > horizon:
             s["stale"] = True
             out.append({"alert_key": f"stale_sensor|{sid}|{s['t'].isoformat()}", "rule": "stale_sensor",
                         "severity": rule["severity"], "entity_id": sid, "event_time": s["t"],
-                        "value": round((state["max_event_time"] - s["t"]).total_seconds() / 60, 1),
+                        "value": round((clock - s["t"]).total_seconds() / 60, 1),
                         "threshold": rule["stale_after_minutes"], "data_origin": s["origin"], "data_mode": s["mode"],
                         "message": f"{s['type']} sensor {sid} silent since {s['t'].isoformat()} "
                                    f"(> {rule['stale_after_minutes']} min of event time)"})
@@ -200,6 +203,9 @@ def write_events(batch_df, batch_id: int):
         r["ts"] = r["ts"].replace(tzinfo=timezone.utc) if r["ts"].tzinfo is None else r["ts"]
         if state["max_event_time"] is None or r["ts"] > state["max_event_time"]:
             state["max_event_time"] = r["ts"]
+        m = state["max_event_time_by_mode"]
+        if r["data_mode"] not in m or r["ts"] > m[r["data_mode"]]:
+            m[r["data_mode"]] = r["ts"]
     with pg() as conn:
         with conn.transaction():
             for r in invalid:
@@ -258,8 +264,10 @@ def make_surge_writer(baselines: dict):
 
 
 def write_status(st: str, queries: dict, error: str | None = None):
-    payload = {"state": st, "heartbeat_utc": now(), **{k: v for k, v in state.items() if k != "max_event_time"},
+    payload = {"state": st, "heartbeat_utc": now(),
+               **{k: v for k, v in state.items() if k not in ("max_event_time", "max_event_time_by_mode")},
                "max_event_time": state["max_event_time"].isoformat() if state["max_event_time"] else None,
+               "max_event_time_by_mode": {k: v.isoformat() for k, v in state["max_event_time_by_mode"].items()},
                "rules": RULES, "error": error,
                "queries": {n: {"active": q.isActive, "progress": (q.lastProgress or {}).get("numInputRows"),
                                "rows_per_s": (q.lastProgress or {}).get("processedRowsPerSecond")}
