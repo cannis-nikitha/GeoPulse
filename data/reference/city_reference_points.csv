@@ -1,0 +1,26 @@
+City,State,Latitude,Longitude,geonames_id,geonames_name,geonames_admin1,geonames_population,match_method,point_type,source,retrieved
+Ahmedabad,Gujarat,23.02579,72.58727,1279233,Ahmedabad,Gujarat,6357693,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Aizawl,Mizoram,23.72894,92.71791,1279186,Aizawl,Mizoram,293416,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Amaravati,Andhra Pradesh,16.514,80.516,12261477,Amaravati,Andhra Pradesh,103000,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Amritsar,Punjab,31.62234,74.87534,1278710,Amritsar,Punjab,1159227,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Bengaluru,Karnataka,12.97194,77.59369,1277333,Bengaluru,Karnataka,8495492,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Bhopal,Madhya Pradesh,23.25469,77.40289,1275841,Bhopal,Madhya Pradesh,1798218,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Brajrajnagar,Odisha,21.81667,83.91667,1275194,Brajarajnagar,Odisha,80403,alternate_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Chandigarh,Chandigarh,30.73629,76.7884,1274746,Chandigarh,Chandigarh,970602,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Chennai,Tamil Nadu,13.08784,80.27847,1264527,Chennai,Tamil Nadu,4681087,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Coimbatore,Tamil Nadu,11.00555,76.96612,1273865,Coimbatore,Tamil Nadu,2136916,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Delhi,Delhi,28.65195,77.23149,1273294,Delhi,Delhi,11034555,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Ernakulam,Kerala,9.96714,76.29036,1272018,Ernākulam,Kerala,0,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Gurugram,Haryana,28.4601,77.02635,1270642,Gurugram,Haryana,886519,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Guwahati,Assam,26.1844,91.7458,1271476,Guwahati,Assam,962334,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Hyderabad,Telangana,17.38405,78.45636,1269843,Hyderabad,Telangana,6993262,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Jaipur,Rajasthan,26.91962,75.78781,1269515,Jaipur,Rajasthan,3046163,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Kochi,Kerala,9.93988,76.26022,1273874,Kochi,Kerala,633553,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Kolkata,West Bengal,22.56263,88.36304,1275004,Kolkata,West Bengal,4631392,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Lucknow,Uttar Pradesh,26.83928,80.92313,1264733,Lucknow,Uttar Pradesh,2472011,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Mumbai,Maharashtra,19.07283,72.88261,1275339,Mumbai,Maharashtra,12691836,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Patna,Bihar,25.59408,85.13563,1260086,Patna,Bihar,1684297,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Shillong,Meghalaya,25.56892,91.88313,1256523,Shillong,Meghalaya,143229,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Talcher,Odisha,20.94927,85.23354,1255143,Tālcher,Odisha,40841,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Thiruvananthapuram,Kerala,8.4855,76.94924,1254163,Thiruvananthapuram,Kerala,788271,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24
+Visakhapatnam,Andhra Pradesh,17.68009,83.20161,1253102,Visakhapatnam,Andhra Pradesh,1063178,exact_name,city_reference_point,GeoNames IN.zip (CC BY 4.0),2026-10-24

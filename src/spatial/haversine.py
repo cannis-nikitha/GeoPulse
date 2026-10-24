@@ -1,105 +1,126 @@
 """
-GeoPulse Spatial Analytics Module
-Implements the Haversine great-circle distance algorithm and nearest-station spatial search.
-Handles genuine geographic coordinates and documents dataset limitations.
+GeoPulse spatial analytics: Haversine distances, coordinate validation and the
+loaders for the two (and only two) legitimate coordinate sources:
+
+1. City reference points  - data/reference/city_reference_points.csv, built from
+   the GeoNames gazetteer (CC BY 4.0) by src/spatial/build_city_reference.py.
+   These locate a CITY, not a monitoring station.
+2. Station coordinates    - optional user-supplied data/raw/station_coordinates.csv
+   (StationId, Latitude, Longitude, Source). Joined to stations.csv strictly on
+   StationId. Without this file, no station is ever placed on the map.
+
+Coordinates are never generated, randomised or guessed.
 """
 
+from __future__ import annotations
+
 import math
-from typing import Dict, List, Tuple, Optional
+from pathlib import Path
+
+import numpy as np
 import pandas as pd
 
-# Earth's mean radius in kilometers (WGS-84 spherical approximation)
-EARTH_RADIUS_KM = 6371.0088
+from src import config
 
-# Verified geographic coordinates for the 26 Indian monitoring cities in the Kaggle dataset
-# Used for authentic city-level spatial intelligence as raw station files lacked lat/long coordinates.
-INDIAN_CITY_COORDINATES = {
-    "Ahmedabad": (23.0225, 72.5714, "Gujarat"),
-    "Aizawl": (23.7271, 92.7176, "Mizoram"),
-    "Amaravati": (16.5131, 80.5165, "Andhra Pradesh"),
-    "Amritsar": (31.6340, 74.8723, "Punjab"),
-    "Bengaluru": (12.9716, 77.5946, "Karnataka"),
-    "Bhopal": (23.2599, 77.4126, "Madhya Pradesh"),
-    "Brajrajnagar": (21.8242, 83.9189, "Odisha"),
-    "Chandigarh": (30.7333, 76.7794, "Chandigarh"),
-    "Chennai": (13.0827, 80.2707, "Tamil Nadu"),
-    "Coimbatore": (11.0168, 76.9558, "Tamil Nadu"),
-    "Delhi": (28.6139, 77.2090, "Delhi"),
-    "Ernakulam": (9.9816, 76.2999, "Kerala"),
-    "Gurugram": (28.4595, 77.0266, "Haryana"),
-    "Guwahati": (26.1445, 91.7362, "Assam"),
-    "Hyderabad": (17.3850, 78.4867, "Telangana"),
-    "Jaipur": (26.9124, 75.7873, "Rajasthan"),
-    "Jorapokhar": (23.7028, 86.4168, "Jharkhand"),
-    "Kochi": (9.9312, 76.2673, "Kerala"),
-    "Kolkata": (22.5726, 88.3639, "West Bengal"),
-    "Lucknow": (26.8467, 80.9462, "Uttar Pradesh"),
-    "Mumbai": (19.0760, 72.8777, "Maharashtra"),
-    "Patna": (25.5941, 85.1376, "Bihar"),
-    "Shillong": (25.5788, 91.8933, "Meghalaya"),
-    "Talcher": (20.9500, 85.2167, "Odisha"),
-    "Thiruvananthapuram": (8.5241, 76.9366, "Kerala"),
-    "Visakhapatnam": (17.6868, 83.2185, "Andhra Pradesh")
-}
+EARTH_RADIUS_KM = 6371.0088          # IUGG mean Earth radius
+# Generous bounding box for India incl. islands; used to flag implausible points.
+INDIA_BOUNDS = {"lat": (6.0, 37.6), "lon": (68.0, 97.6)}
+STATION_COORD_COLUMNS = ["StationId", "Latitude", "Longitude", "Source"]
 
 
 def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """
-    Computes great-circle distance between two GPS coordinates using the Haversine formula.
-    Returns distance in kilometers.
-    """
+    """Great-circle distance in km between two WGS-84 points (spherical Earth)."""
     phi1, phi2 = math.radians(lat1), math.radians(lat2)
-    delta_phi = math.radians(lat2 - lat1)
-    delta_lambda = math.radians(lon2 - lon1)
-
-    a = (math.sin(delta_phi / 2.0) ** 2 +
-         math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2.0) ** 2)
-    c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
-    
-    return round(EARTH_RADIUS_KM * c, 2)
+    dphi = math.radians(lat2 - lat1)
+    dlmb = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlmb / 2) ** 2
+    return 2 * EARTH_RADIUS_KM * math.asin(min(1.0, math.sqrt(a)))
 
 
-def find_nearest_city(target_lat: float, target_lon: float) -> Tuple[str, float, Tuple[float, float]]:
+def haversine_vector(lat: float, lon: float, lats, lons) -> np.ndarray:
+    """Distances (km) from one point to arrays of points."""
+    lat_r, lon_r = np.radians(lat), np.radians(lon)
+    lats_r, lons_r = np.radians(np.asarray(lats, float)), np.radians(np.asarray(lons, float))
+    a = (np.sin((lats_r - lat_r) / 2) ** 2
+         + np.cos(lat_r) * np.cos(lats_r) * np.sin((lons_r - lon_r) / 2) ** 2)
+    return 2 * EARTH_RADIUS_KM * np.arcsin(np.minimum(1.0, np.sqrt(a)))
+
+
+def is_valid_coordinate(lat, lon) -> bool:
+    """True if lat/lon are finite numbers inside the WGS-84 domain."""
+    try:
+        lat, lon = float(lat), float(lon)
+    except (TypeError, ValueError):
+        return False
+    return (math.isfinite(lat) and math.isfinite(lon)
+            and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0)
+
+
+def in_india(lat: float, lon: float) -> bool:
+    return (INDIA_BOUNDS["lat"][0] <= lat <= INDIA_BOUNDS["lat"][1]
+            and INDIA_BOUNDS["lon"][0] <= lon <= INDIA_BOUNDS["lon"][1])
+
+
+def validate_coordinate_frame(df: pd.DataFrame, id_col: str) -> tuple[pd.DataFrame, dict]:
+    """Keep rows with valid, in-India, non-duplicated coordinates. Returns (valid, report)."""
+    report = {"input_rows": int(len(df)), "invalid": [], "outside_india": [], "duplicate_ids": []}
+    if df.empty:
+        return df, report
+    lat = pd.to_numeric(df["Latitude"], errors="coerce")
+    lon = pd.to_numeric(df["Longitude"], errors="coerce")
+    valid = pd.Series([is_valid_coordinate(a, b) for a, b in zip(lat, lon)], index=df.index)
+    india = pd.Series([bool(v) and in_india(a, b) for v, a, b in zip(valid, lat, lon)], index=df.index)
+    dup = df[id_col].duplicated(keep=False)
+    report["invalid"] = df.loc[~valid, id_col].astype(str).tolist()
+    report["outside_india"] = df.loc[valid & ~india, id_col].astype(str).tolist()
+    report["duplicate_ids"] = sorted(set(df.loc[dup, id_col].astype(str)))
+    out = df.loc[valid & india & ~dup].copy()
+    out["Latitude"], out["Longitude"] = lat[out.index], lon[out.index]
+    report["valid_rows"] = int(len(out))
+    return out, report
+
+
+def load_city_reference(path: Path | None = None) -> tuple[pd.DataFrame, dict]:
+    path = path or config.CITY_REFERENCE_FILE
+    if not path.exists():
+        return pd.DataFrame(columns=["City", "Latitude", "Longitude"]), {"status": "MISSING",
+                                                                         "path": config.rel(path)}
+    df = pd.read_csv(path)
+    valid, rep = validate_coordinate_frame(df, "City")
+    rep.update(status="OK", path=config.rel(path))
+    return valid, rep
+
+
+def load_station_coordinates(stations: pd.DataFrame, path: Path | None = None) -> tuple[pd.DataFrame, dict]:
     """
-    Locates the closest monitoring city to a given latitude/longitude query point.
-    Returns: (city_name, distance_km, (city_lat, city_lon))
+    Load the optional genuine station coordinate file and join it to station
+    metadata on StationId only. Returns (joined_valid_rows, report).
     """
-    nearest_city = None
-    min_dist = float("inf")
-    coords = None
+    path = path or config.STATION_COORDINATES_FILE
+    if not path.exists():
+        return pd.DataFrame(), {"status": "NOT_PROVIDED", "path": config.rel(path)}
+    df = pd.read_csv(path, encoding="utf-8-sig")
+    df.columns = [c.strip() for c in df.columns]
+    missing = [c for c in STATION_COORD_COLUMNS if c not in df.columns]
+    if missing:
+        return pd.DataFrame(), {"status": "INVALID", "path": config.rel(path),
+                                "error": f"missing column(s) {missing}"}
+    df["StationId"] = df["StationId"].astype(str).str.strip()
+    valid, rep = validate_coordinate_frame(df, "StationId")
+    known = set(stations["StationId"].astype(str))
+    rep["unknown_station_ids"] = sorted(set(valid["StationId"]) - known)
+    joined = valid[valid["StationId"].isin(known)].merge(
+        stations.drop(columns=[c for c in ("Latitude", "Longitude") if c in stations]),
+        on="StationId", how="inner", validate="one_to_one")
+    rep.update(status="OK" if len(joined) else "NO_MATCHES", path=config.rel(path),
+               matched_stations=int(len(joined)))
+    return joined, rep
 
-    for city, (lat, lon, state) in INDIAN_CITY_COORDINATES.items():
-        dist = haversine_distance(target_lat, target_lon, lat, lon)
-        if dist < min_dist:
-            min_dist = dist
-            nearest_city = city
-            coords = (lat, lon)
 
-    return nearest_city, min_dist, coords
-
-
-def enrich_measurements_with_spatial(df_measurements: pd.DataFrame) -> pd.DataFrame:
-    """
-    Enriches city-level measurements with accurate geographic coordinates and state attributes.
-    """
-    df = df_measurements.copy()
-    
-    lats = []
-    lons = []
-    states = []
-
-    for city in df["City"]:
-        meta = INDIAN_CITY_COORDINATES.get(city)
-        if meta:
-            lats.append(meta[0])
-            lons.append(meta[1])
-            states.append(meta[2])
-        else:
-            lats.append(None)
-            lons.append(None)
-            states.append("Unknown")
-
-    df["Latitude"] = lats
-    df["Longitude"] = lons
-    df["State"] = states
-    return df
+def nearest(lat: float, lon: float, points: pd.DataFrame, k: int = 5) -> pd.DataFrame:
+    """k nearest points (must have Latitude/Longitude) with a distance_km column."""
+    if points.empty:
+        return points.assign(distance_km=pd.Series(dtype=float))
+    out = points.copy()
+    out["distance_km"] = haversine_vector(lat, lon, out["Latitude"], out["Longitude"]).round(1)
+    return out.nsmallest(k, "distance_km").reset_index(drop=True)

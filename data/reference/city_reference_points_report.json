@@ -1,0 +1,7 @@
+{
+  "matched": 25,
+  "unmatched": {
+    "Jorapokhar": "rejected on review: GeoNames' only 'Jorapokhar' lies in West Singhbhum district, ~150 km from the Jharia coalfield (Dhanbad district) where CPCB station JH001 'Tata Stadium, Jorapokhar' is located; no Jorapokhar exists in GeoNames for Dhanbad."
+  },
+  "output": "data/reference/city_reference_points.csv"
+}
