@@ -403,4 +403,5 @@ TRANSFORMS = {
     "fdny_firehouses": ("facilities", transform_firehouses),
     "nyc_boroughs": ("areas", transform_areas),
     "nyc_nta_2020": ("areas", transform_areas),
+    "simulated_city_events": ("incidents", transform_collisions),
 }

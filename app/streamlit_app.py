@@ -29,12 +29,21 @@ st.logo(str(APP_DIR / "assets" / "logo.svg"), size="large", icon_image=str(APP_D
 
 V = APP_DIR / "views"
 pages = {
-    "Monitor": [
-        st.Page(V / "overview.py", title="Executive overview", icon=":material/space_dashboard:", default=True),
+    "Smart City Intelligence": [
+        st.Page(V / "smart_city_incidents.py", title="Incidents & Hotspots", icon=":material/emergency:", default=True),
+        st.Page(V / "smart_city_congestion.py", title="Traffic & Congestion", icon=":material/traffic:"),
+        st.Page(V / "smart_city_weather.py", title="Weather & Correlation", icon=":material/thunderstorm:"),
+        st.Page(V / "smart_city_routing.py", title="Emergency Routing", icon=":material/local_hospital:"),
+        st.Page(V / "smart_city_risk.py", title="Predictive Risk (ML)", icon=":material/psychology:"),
+        st.Page(V / "smart_city_alerts.py", title="Live Stream & Alerts", icon=":material/notifications_active:"),
+        st.Page(V / "smart_city_ask.py", title="Ask GeoPulse (AI)", icon=":material/chat:"),
+    ],
+    "Air Quality Monitor": [
+        st.Page(V / "overview.py", title="Executive overview", icon=":material/space_dashboard:"),
         st.Page(V / "explorer.py", title="Air quality explorer", icon=":material/query_stats:"),
         st.Page(V / "spatial.py", title="Spatial intelligence", icon=":material/map:"),
     ],
-    "Pipelines": [
+    "Pipelines & Batch": [
         st.Page(V / "streaming.py", title="Streaming operations", icon=":material/stream:"),
         st.Page(V / "predictive.py", title="Predictive analytics", icon=":material/model_training:"),
         st.Page(V / "quality.py", title="Data engineering & quality", icon=":material/fact_check:"),
@@ -54,7 +63,7 @@ with st.sidebar:
         f'<span class="lbl">{name}</span><span class="st">{status_badge(s)}</span></div>'
         for name, s in data.services_summary().items())
     st.html(f'<div class="gp-side-status">{rows}</div>')
-    st.caption("Status from real broker, Thrift and container checks · refreshed every 15 s. "
-               "All air-quality readings are historical CPCB records (2015–2020).")
+    st.caption("Status from real broker, PostGIS, MinIO and container checks. "
+               "Smart City data: NYC Collisions, DOT Speeds, Open-Meteo, EPA AQS (2019–2023).")
 
 nav.run()

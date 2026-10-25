@@ -19,7 +19,7 @@ import json
 import time
 import zipfile
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Callable, Iterator
 
@@ -248,6 +248,24 @@ def epa_aqs_zip(name: str, p: dict, period: dict) -> list[Partition]:
     return parts
 
 
+def generator_connector(name: str, p: dict, period: dict) -> list[Partition]:
+    """Generates synthetic / simulated smart city datasets for local testing."""
+    from src.ingestion import generator as g
+
+    def fetch(path: Path) -> int:
+        n_inc = int(p.get("n_incidents", 5000))
+        n_st = int(p.get("n_stations", 12))
+        days = int(p.get("days", 14))
+        seed = int(p.get("seed", 42))
+        g.write_sample_dataset(n_incidents=n_inc, n_stations=n_st, days=days, seed=seed)
+        # Write incidents to the partition file
+        incidents = g.generate_incidents(n_inc, datetime(2023, 6, 1), days, seed)
+        path.write_text(json.dumps(incidents), encoding="utf-8")
+        return len(incidents)
+
+    return [Partition("bundle", "incidents.json", fetch, {"connector": "generator", **p})]
+
+
 CONNECTORS = {
     "socrata_csv": socrata_csv,
     "socrata_aggregate": socrata_aggregate,
@@ -255,6 +273,7 @@ CONNECTORS = {
     "socrata_geojson": socrata_geojson,
     "open_meteo": open_meteo,
     "epa_aqs_zip": epa_aqs_zip,
+    "generator": generator_connector,
 }
 
 

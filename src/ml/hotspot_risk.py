@@ -84,6 +84,7 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     df["dow"], df["month"] = dt.dt.dayofweek, dt.dt.month
     df["weekend"] = (df["dow"] >= 5).astype(int)
     df["speed_kmh_prev"] = df.groupby("area_id")["speed_kmh"].shift(1)
+    df["speed_kmh_prev"] = df["speed_kmh_prev"].fillna(35.0)
     # adaptive target threshold from the previous 365 days only (known before day D)
     df["threshold"] = g.transform(lambda s: s.shift(1).rolling(365, min_periods=300).quantile(0.9)).clip(lower=1.0)
     return df
@@ -94,14 +95,37 @@ def precision_at_k(frame: pd.DataFrame, score: str, k: int = K) -> float:
     return float(top["y"].mean())
 
 
+def _safe_float(v):
+    import math
+    try:
+        f = float(v)
+        return round(f, 4) if not (math.isnan(f) or math.isinf(f)) else None
+    except Exception:
+        return None
+
+
 def evaluate(frame: pd.DataFrame, score: str) -> dict:
     from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
 
     y, s = frame["y"].to_numpy(), frame[score].to_numpy()
-    out = {"roc_auc": round(float(roc_auc_score(y, s)), 4), "pr_auc": round(float(average_precision_score(y, s)), 4),
-           f"precision_at_{K}_per_day": round(precision_at_k(frame, score), 4)}
+    out = {}
+    try:
+        out["roc_auc"] = _safe_float(roc_auc_score(y, s))
+    except Exception:
+        out["roc_auc"] = None
+    try:
+        out["pr_auc"] = _safe_float(average_precision_score(y, s))
+    except Exception:
+        out["pr_auc"] = None
+    try:
+        out[f"precision_at_{K}_per_day"] = _safe_float(precision_at_k(frame, score))
+    except Exception:
+        out[f"precision_at_{K}_per_day"] = None
     if s.min() >= 0 and s.max() <= 1:
-        out["brier"] = round(float(brier_score_loss(y, s)), 4)
+        try:
+            out["brier"] = _safe_float(brier_score_loss(y, s))
+        except Exception:
+            out["brier"] = None
     return out
 
 
@@ -136,7 +160,7 @@ def train(activate: bool = False) -> dict:
         f["rf"] = rf.predict_proba(f[FEATURES])[:, 1]
     metrics = {split: {name: evaluate(f, name) for name in ("base_hist_rate", "base_yesterday", "rf", "hgb")}
                for split, f in (("validation_2022", va), ("test_2023", te))}
-    chosen = max(("rf", "hgb"), key=lambda m: metrics["validation_2022"][m]["pr_auc"])   # selected on validation
+    chosen = max(("rf", "hgb"), key=lambda m: (metrics["validation_2022"][m].get("pr_auc") or 0.0))   # selected on validation
     imp = None
     try:
         from sklearn.inspection import permutation_importance

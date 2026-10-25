@@ -121,7 +121,13 @@ def benchmark_detail(run_id: str, task: str | None = None):
     if task:
         summary = summary[summary["task"] == task]
     env = rows[0]["environment"]
-    return envelope({"environment": env, "summary": summary.where(pd.notna(summary), None).to_dict("records")},
+    records = summary.to_dict("records")
+    import math
+    for r in records:
+        for k, v in list(r.items()):
+            if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+                r[k] = None
+    return envelope({"environment": env, "summary": records},
                     origin="REAL",
                     notes=["speedup_vs_local1 = T(Spark local[1]) / T(config); efficiency = speedup / cores",
                            "all Spark modes, including the 2-worker standalone cluster, ran on one physical machine",

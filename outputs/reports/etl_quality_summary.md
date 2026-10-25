@@ -1,10 +1,10 @@
 # GeoPulse ETL Quality Summary
 
-- Run ID: `20261024T111208Z`
+- Run ID: `20261025T170147Z`
 - Status: **SUCCESS**
-- Started (UTC): 2026-10-24T11:12:08+00:00
-- Duration: 22.55 s
-- Log: `outputs/logs/etl_20261024T111208Z.log`
+- Started (UTC): 2026-10-25T17:01:47+00:00
+- Duration: 22.07 s
+- Log: `outputs/logs/etl_20261025T170147Z.log`
 
 ## Steps
 
@@ -25,7 +25,6 @@
 
 ## Outputs
 
-- `outputs/reports/dataset_inspection_report.json`
 - `data/processed/stations.parquet`
 - `data/processed/city_day.parquet`
 - `data/processed/city_day_clean.csv`

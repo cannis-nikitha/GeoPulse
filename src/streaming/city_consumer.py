@@ -127,22 +127,25 @@ def event_rules(rows: list[dict]) -> list[dict]:
     pr, sr = RULES["rules"]["pollution_threshold"], RULES["rules"]["severe_incident"]
     for r in rows:
         if r["event_type"] == "pollution" and pr["enabled"]:
-            thr = pr["thresholds"].get(r["parameter"])
-            if thr is not None and r["value"] is not None and r["value"] > thr:
+            thr = pr["thresholds"].get(r.get("parameter"))
+            val = r.get("value")
+            if thr is not None and val is not None and val > thr:
                 out.append({"alert_key": f"pollution_threshold|{r['event_id']}", "rule": "pollution_threshold",
-                            "severity": pr["severity"], "entity_id": r["entity_id"], "area_id": r["area_id"],
-                            "event_time": r["ts"], "value": r["value"], "threshold": thr, "lat": r["lat"],
-                            "lon": r["lon"], "data_origin": r["data_origin"], "data_mode": r["data_mode"],
-                            "message": f"{r['parameter']} {r['value']} {r['unit']} > {thr} at station {r['entity_id']}"})
+                            "severity": pr["severity"], "entity_id": r["entity_id"], "area_id": r.get("area_id"),
+                            "event_time": r["ts"], "value": val, "threshold": thr, "lat": r.get("lat"),
+                            "lon": r.get("lon"), "data_origin": r["data_origin"], "data_mode": r["data_mode"],
+                            "message": f"{r.get('parameter')} {val} {r.get('unit', '')} > {thr} at station {r['entity_id']}"})
         if r["event_type"] == "incident" and sr["enabled"]:
             w = sr["when"]
-            if r["severity"] in w["severity_in"] or (r["persons_injured"] or 0) >= w["or_persons_injured_at_least"]:
+            sev = r.get("severity")
+            injured = r.get("persons_injured") or 0
+            if sev in w["severity_in"] or injured >= w["or_persons_injured_at_least"]:
                 out.append({"alert_key": f"severe_incident|{r['event_id']}", "rule": "severe_incident",
-                            "severity": sr["severity"], "entity_id": r["entity_id"], "area_id": r["area_id"],
-                            "event_time": r["ts"], "value": r["persons_injured"], "lat": r["lat"], "lon": r["lon"],
+                            "severity": sr["severity"], "entity_id": r["entity_id"], "area_id": r.get("area_id"),
+                            "event_time": r["ts"], "value": injured, "lat": r.get("lat"), "lon": r.get("lon"),
                             "data_origin": r["data_origin"], "data_mode": r["data_mode"],
-                            "message": f"{r['severity']} incident {r['entity_id']}: {r['persons_injured']} injured, "
-                                       f"{r['persons_killed']} killed"})
+                            "message": f"{sev} incident {r['entity_id']}: {injured} injured, "
+                                       f"{r.get('persons_killed', 0)} killed"})
     return out
 
 
@@ -182,8 +185,12 @@ def stale_rules(conn, rows: list[dict]) -> list[dict]:
 
 def restore_sensor_state(conn) -> None:
     for r in conn.execute("SELECT sensor_id, sensor_type, last_event_time, stale, data_mode FROM sensor_status"):
-        last_seen[r[0]] = {"t": r[2], "type": r[1], "stale": r[3], "mode": r[4],
-                           "origin": "SIMULATED" if r[4] == "SIMULATED" else "REAL"}
+        if isinstance(r, dict):
+            sid, stype, ts, stale, mode = r["sensor_id"], r["sensor_type"], r["last_event_time"], r["stale"], r["data_mode"]
+        else:
+            sid, stype, ts, stale, mode = r[0], r[1], r[2], r[3], r[4]
+        last_seen[sid] = {"t": ts, "type": stype, "stale": stale, "mode": mode,
+                          "origin": "SIMULATED" if mode == "SIMULATED" else "REAL"}
 
 
 # ------------------------------------------------------------------ batch writers
@@ -261,6 +268,67 @@ def make_surge_writer(baselines: dict):
                 insert_alerts(conn, alerts)
 
     return write
+
+
+def process_events_direct(events: list[dict], conn=None) -> dict:
+    """Process incoming streaming events directly into PostGIS without Kafka."""
+    from src.streaming.city_events import validate
+    from src.db.conn import direct_conn
+
+    def _run(db_conn):
+        restore_sensor_state(db_conn)
+        valid, invalid = [], []
+        for e in events:
+            ok, reason = validate(e)
+            if ok:
+                r = dict(e)
+                r["reject_reason"] = None
+                r["ts"] = datetime.fromisoformat(r["event_time"].replace("Z", "+00:00"))
+                r["topic"] = "direct"
+                r["partition"] = 0
+                r["offset"] = 0
+                valid.append(r)
+            else:
+                invalid.append({"reject_reason": reason, "payload": json.dumps(e), "topic": "direct", "offset": 0})
+
+        for r in valid:
+            if state["max_event_time"] is None or r["ts"] > state["max_event_time"]:
+                state["max_event_time"] = r["ts"]
+            m = state["max_event_time_by_mode"]
+            if r["data_mode"] not in m or r["ts"] > m[r["data_mode"]]:
+                m[r["data_mode"]] = r["ts"]
+
+        stored_new = 0
+        with db_conn.transaction():
+            for r in invalid:
+                db_conn.execute("INSERT INTO stream_rejects (reason, payload, kafka_topic, kafka_offset) VALUES (%s,%s,%s,%s)",
+                                (r["reject_reason"], r["payload"][:4000], r["topic"], r["offset"]))
+            for r in valid:
+                payload = {k: r.get(k) for k in ("severity", "persons_injured", "persons_killed", "involves", "parameter",
+                                                  "value", "unit", "temperature_c", "precipitation_mm") if r.get(k) is not None}
+                cur = db_conn.execute("""
+                    INSERT INTO stream_events (event_id, event_type, data_origin, data_mode, event_time, entity_id,
+                        area_id, geom, payload, kafka_topic, kafka_partition, kafka_offset)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s, CASE WHEN %s::float8 IS NULL THEN NULL
+                            ELSE ST_SetSRID(ST_MakePoint(%s, %s), 4326) END, %s::jsonb, %s, %s, %s)
+                    ON CONFLICT (event_id) DO NOTHING""",
+                                      (r["event_id"], r["event_type"], r["data_origin"], r["data_mode"], r["ts"],
+                                       r["entity_id"], r.get("area_id"), r.get("lon"), r.get("lon"), r.get("lat"), json.dumps(payload),
+                                       r["topic"], r["partition"], r["offset"]))
+                stored_new += cur.rowcount
+
+        alerts_ev = insert_alerts(db_conn, event_rules(valid))
+        alerts_stale = insert_alerts(db_conn, stale_rules(db_conn, valid))
+        return {
+            "total": len(events), "valid": len(valid), "invalid": len(invalid),
+            "stored_new": stored_new, "duplicates": len(valid) - stored_new,
+            "alerts": alerts_ev + alerts_stale
+        }
+
+    if conn is not None:
+        return _run(conn)
+    with direct_conn(autocommit=True) as c:
+        return _run(c)
 
 
 def write_status(st: str, queries: dict, error: str | None = None):
