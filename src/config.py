@@ -59,6 +59,10 @@ STATION_DAY_PARQUET = PROCESSED_DIR / "station_day.parquet"
 STATION_HOUR_DIR = PROCESSED_DIR / "station_hour"          # partitioned by year
 STATIONS_PARQUET = PROCESSED_DIR / "stations.parquet"
 REPLAY_EVENTS_JSONL = PROCESSED_DIR / "replay_events_sample.jsonl"
+TRAFFIC_METRO_RAW = RAW_DIR / "Metro_Interstate_Traffic_Volume.csv.gz"
+TRAFFIC_METRO_PARQUET = PROCESSED_DIR / "traffic_metro_interstate.parquet"
+TRAFFIC_BLR_RAW = RAW_DIR / "Bangalore_Traffic_Dataset.csv"
+TRAFFIC_BLR_PARQUET = PROCESSED_DIR / "traffic_bangalore.parquet"
 
 # ---------------------------------------------------------------- time
 # CPCB readings are recorded in Indian Standard Time; the CSVs carry no offset.

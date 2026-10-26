@@ -33,6 +33,7 @@ pages = {
         st.Page(V / "overview.py", title="Executive overview", icon=":material/space_dashboard:", default=True),
         st.Page(V / "explorer.py", title="Air quality explorer", icon=":material/query_stats:"),
         st.Page(V / "spatial.py", title="Spatial intelligence", icon=":material/map:"),
+        st.Page(V / "traffic.py", title="Traffic intelligence", icon=":material/traffic:"),
     ],
     "Pipelines": [
         st.Page(V / "streaming.py", title="Streaming operations", icon=":material/stream:"),
