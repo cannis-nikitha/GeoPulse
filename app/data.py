@@ -180,3 +180,31 @@ def stream_invalid(limit: int = 50) -> pd.DataFrame | None:
         if len(rows) >= limit:
             break
     return pd.DataFrame(rows[:limit]) if rows else None
+
+
+# ------------------------------------------------------------------ traffic datasets
+
+@st.cache_data(show_spinner=False)
+def traffic_metro_hourly() -> pd.DataFrame | None:
+    """Load cached hourly Metro Interstate traffic volume observations."""
+    from src.traffic import loader
+    try:
+        return loader.load_metro_traffic()
+    except Exception:
+        return None
+
+
+@st.cache_data(show_spinner=False)
+def traffic_bangalore_corridors() -> pd.DataFrame | None:
+    """Load cached Bengaluru urban corridor traffic observations."""
+    from src.traffic import loader
+    try:
+        return loader.load_bangalore_traffic()
+    except Exception:
+        return None
+
+
+def traffic_registry_info() -> list[dict]:
+    from src.traffic import loader
+    return loader.get_traffic_registry_info()
+
